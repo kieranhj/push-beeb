@@ -2,7 +2,8 @@
 
     python tools/arc_capture.py [--every=10] [--start=0] [--seconds=230] [--out=work/ref]
 
-Boots RISC OS 3.11 on the A3000 config (ARM2, 8 MHz: Push's target), puts Push's built !Push
+Boots RISC OS 3.11 on the A5000 config (ARM3, 25 MHz: Push at its designed 50 Hz throughout - on the
+A3000, --config=a3000-riscos311, it drops frames and its motion, ticked per frame, runs 5-15% slow), puts Push's built !Push
 (D:\\bitshifters\\push\\!Push, from its own build) in HostFS, runs it from the command line, then
 screenshots every --every 50 Hz fields from --start seconds after the demo starts. Each PNG is named
 by its field number since launch (f000123.png), and frames.txt lists them with emulated times.
@@ -51,7 +52,7 @@ def main():
     shutil.copytree(PUSH, os.path.join(hostfs, '!Push'))
     os.environ.setdefault('ARCULATOR_DLL_PATH', r'C:\msys64\ucrt64\bin')
     exe = os.path.join(ARC, 'arculator-headless.exe')
-    m = client.Machine(exe, ARC, config='a3000-riscos311', hostfs=hostfs)
+    m = client.Machine(exe, ARC, config=opts.get('config', 'a5000-arm3-riscos311'), hostfs=hostfs)
     try:
         m.command_json('run_us 12000000')                 # RISC OS to the desktop
         if opts.get('boot'):

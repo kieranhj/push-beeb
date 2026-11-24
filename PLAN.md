@@ -13,6 +13,11 @@ draws and plays the music. Decisions are KC's (dated); this file records them an
 - **The original choreography**, kept exactly (baked from Push's sequence script, below).
 - **This repo**: `D:\beeb\mine\push-beeb`. Not on GitHub yet (KC to create it if wanted).
 - Rhino (the musician, and Push's designer) isn't told: a surprise.
+- **Colours** (2026-11-24, from the mock-ups): per Push palette 3 of the BBC's 8 with white third
+  for the ball - green-white: green, cyan, white; fire (red additive) and greets (red-yellow):
+  red, yellow, white; red-magenta: red, magenta, white; blue-cyan: blue, cyan, white.
+- **Resting particles at full brightness** (5 levels: c1, c1/c2, c2, c2/c3, c3), not half-lit
+  (2 of 4 pixels, which read closer to Push's dark field in the mock-up).
 
 ## What Push is (from its source)
 
@@ -48,12 +53,12 @@ The ball and the script never read the particles, so the whole choreography can 
   Exact, no drift. (Fallback: 24-bit origins with Push's own steps, ~50 cycles a particle more.)
 - **At 25 Hz** every per-frame rate doubles (Minsky shift one less, velocities and forces per
   frame x2 / x4 as integrated, the lerp factor squared: 0.99^2 = 0.98).
-- **Colour.** A particle covers 2 pixels x 2 lines, so dithering inside it gives ~5 steps from 3
-  colours (c1, c1/c2, c2, c2/c3, c3) for Push's 14. Per scene: 3 of the 8 physical colours
-  (green-white: green, cyan, white; red-magenta: red, magenta, white; blue-cyan: blue, cyan,
-  white; red-yellow: red, yellow, white) - to try against the original.
-- **The choreography baked.** A Python version of Push's script (math_vars, waits by pattern) and
-  the ball's physics writes a per-frame control track: ball x, y, radius; push centre and radius;
+- **Colour.** A particle covers 2 pixels x 2 lines, so dithering inside it gives 5 steps from 3
+  colours (c1, c1/c2, c2, c2/c3, c3) for Push's 14; the sets per palette are decided (above).
+- **The choreography baked** - from the original itself: tools/arc_record.py reads Push's own
+  variables every field in headless Arculator (ball, collider, Minsky shifts, both particle
+  arrays, emitter, palette, text, layers), so no Python re-implementation of its script is
+  needed for the track. It is a per-frame control track: ball x, y, radius; push centre and radius;
   rotation/expansion; emitter spawns (its rand() too); scene events (make shape n, palette, text).
   ~12-15 KB packed. The same Python model, in the 6502's own fixed point, checks the 6502 frame by
   frame (as tools/sn's probes did for the music).

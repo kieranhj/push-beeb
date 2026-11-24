@@ -79,10 +79,12 @@ MACRO EMIT v
 .ok lda v : sta R1D
 }
 ENDMACRO
-\ d -= d >> 5 and p -= d >> 5, 16-bit signed: (d >> 5) = SHL3[hi] | SHR5[lo], hi ASR5[hi]
+\ d -= (d >> 5) + (d >> 7) and p with it (x 0.9609 = Push's 0.99 over 4 ticks: tools/model.py),
+\ 16-bit signed: (d >> 5) = SHL3[hi] | SHR5[lo], hi ASR5[hi]; (d >> 7) = SHL1[hi] | SHR7[lo], hi ASR7[hi]
 MACRO DECAY lo, hi, plo_, phi_
     ldy hi : lda SHL3, y : ldy lo : ora SHR5, y : sta plo
-    ldy hi : lda ASR5, y : sta phi
+    ldy hi : lda SHL1, y : ldy lo : ora SHR7, y : clc : adc plo : sta plo
+    ldy hi : lda ASR5, y : adc ASR7, y : sta phi
     sec : lda lo : sbc plo : sta lo : lda hi : sbc phi : sta hi
     sec : lda plo_ : sbc plo : sta plo_ : lda phi_ : sbc phi : sta phi_
 ENDMACRO
@@ -181,7 +183,7 @@ MACRO PASS base, n, bh, bl, bp
     lda pxh : sta PXH + base, x : lda pyh : sta PYH + base, x
     stz lvl : jmp pixel
 .@
-    \ decay on its frame: d -= d >> 5 (2 frames of x 0.984), p with it
+    \ decay on its frame: d -= d/32 + d/128 (2 frames of Push's 0.99^2), p with it
     txa : eor frame : lsr a : bcc @+ : jmp decayed
 .@  DECAY dxl, dxh, pxl, pxh
     DECAY dyl, dyh, pyl, pyh

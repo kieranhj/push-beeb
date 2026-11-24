@@ -77,6 +77,8 @@ def main():
     out += eq('EXT', [255 if v > 127 else 0 for v in range(256)])
     out += eq('SHL3', [(v << 3) & 255 for v in range(256)]) + eq('SHR5', [v >> 5 for v in range(256)])
     out += eq('ASR5', [((v - 256 if v > 127 else v) >> 5) & 255 for v in range(256)])
+    out += eq('SHL1', [(v << 1) & 255 for v in range(256)]) + eq('SHR7', [v >> 7 for v in range(256)])
+    out += eq('ASR7', [((v - 256 if v > 127 else v) >> 7) & 255 for v in range(256)])
     out += ['ALIGN 256'] + eq('GRID_R', pad(rr)) + eq('GRID_THL', pad([t & 255 for t in th])) \
         + eq('GRID_THH', pad([t >> 8 for t in th]))
     out += [f'GRID_N = {n}', '']
