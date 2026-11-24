@@ -22,4 +22,4 @@ Report: `docs/report-overnight-2026-11-25.md`. Decisions not settled by Push or 
 4. **Text and greets** (pre-rendered from the reference captures).
 5. **Music** (the Push SN VGI on the host).
 
-Resume point: **step 1**, reading this brief, PLAN.md (steps 2-3), tools/rec.py, tools/model.py.
+Resume point: **step 2** (step 1 done: tools/track.py, checked by tools/model.py --track), reading this brief, src/para.6502, tools/track.py (its encoding), docs/decisions.md.

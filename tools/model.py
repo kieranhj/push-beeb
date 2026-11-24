@@ -1,7 +1,8 @@
 """model.py - the 6502 grid engine's design (PLAN.md), at 25 Hz in its own numbers, scored against the
 original Push's recorded particles (tools/arc_record.py, work/rec). PLAN.md step 2.
 
-    python tools/model.py [work/rec] [--variant=fixed|float] [--decay=alt|every]
+    python tools/model.py [work/rec] [--variant=fixed|float] [--decay=alt|every] [--track]
+    (--track: origins, ball, collider and shapes from tools/track.py's encoding alone - its check)
 
 Per 25 Hz frame k (Push's fields first + 2k, where Push has ticked twice):
   origins   polar (r, theta0) and a global angle A and scale s: A and s advance by Push's Minsky
@@ -28,11 +29,80 @@ import rec as R     # noqa: E402
 FP = 65536.0
 
 
+def run_track(r, fixed, decay):
+    """the model from the track alone (tools/track.py), scored against the recording"""
+    import track as T
+    frs = T.frames(r); sh, body = T.encode(frs); tr = T.decode(sh, body, len(frs))
+    sin_t = np.array([max(-127, min(127, round(128 * math.sin(2 * math.pi * i / 1024)))) for i in range(1024)])
+    n = 490; rr = np.zeros(n); th = np.zeros(n); d = np.zeros((n, 2)); live = False
+    A = 0.0; s = 1.0; scenes = {}
+    def origins():
+        if fixed:
+            ang = ((th + A / (2 * math.pi) * 65536) % 65536).astype(int) >> 6
+            rs = np.round(rr * s)
+            return np.floor(np.stack([rs * sin_t[(ang + 256) % 1024], rs * sin_t[ang]], 1) / 128.0 * 64) / 64
+        return np.stack([rr * s * np.cos(th / 65536 * 2 * math.pi + A), rr * s * np.sin(th / 65536 * 2 * math.pi + A)], 1)
+    for k, fr in enumerate(tr):
+        for _ in range(2):
+            if fr['rot']:
+                A += math.copysign(2.0 ** -abs(fr['rot']), fr['rot'])
+            if fr['exp']:
+                s *= 1 + math.copysign(2.0 ** -abs(fr['exp']), fr['exp'])
+        if not fr['mode'] & T.MODE_GRID:
+            live = False; continue
+        tot = fr['total'] if fr['total'] <= n else n
+        if fr['shape'] is not None:
+            o_old = origins() + d if live else None
+            srr, sth = fr['shape']; m = len(srr)
+            rr[:] = 0; th[:] = 0; rr[:m] = srr; th[:m] = sth
+            o = origins(); kind, px, py = fr['start']
+            if kind == 1 or o_old is None and kind == 0:
+                d[:] = 0
+            elif kind == 2:
+                d = np.array([px, py]) / 64 - o
+            else:
+                d = o_old - o
+            live = True
+        if not live:
+            continue
+        o = origins()
+        cx, cy = fr['coll'][0] / 64, fr['coll'][1] / 64; cr = fr['collr'] / 4; maxpush = 1.21
+        p = o + d; e = np.array([cx, cy]) - p
+        if fixed:
+            ax = np.minimum(63, np.abs(np.trunc(e[:, 0]))); ay = np.minimum(63, np.abs(np.trunc(e[:, 1])))
+            dt = np.hypot(ax, ay)
+            c8 = np.where(dt < cr, np.round(maxpush * (1 - dt / cr) * 64), 0)
+            inside = (np.abs(e[:, 0]) < cr) & (np.abs(e[:, 1]) < cr)
+            push = np.where(inside[:, None], np.stack([np.sign(e[:, 0]) * ax * c8, np.sign(e[:, 1]) * ay * c8], 1) / 64, 0)
+        else:
+            dist = np.hypot(e[:, 0], e[:, 1]); c = np.where(dist < cr, maxpush * (1 - dist / cr), 0)
+            push = e * c[:, None]
+        d = d - push
+        if decay == 'every':
+            d = d * 0.99 ** 2
+        else:
+            on = ((np.arange(n) ^ k) & 1) == 0
+            dec = (np.floor(d * 64 / 32) + np.floor(d * 64 / 128)) / 64 if fixed else d * (1 - 0.99 ** 4)
+            d = np.where(on[:, None], d - dec, d)
+        if fixed:
+            d = np.floor(d * 64) / 64; d[np.hypot(d[:, 0], d[:, 1]) < 1] = 0
+        pos = r['grid'][fr['field'] if 'field' in fr else frs[k]['field'], :tot, 0:2] / FP
+        err = np.hypot(*((o + d)[:tot] - pos).T)
+        scenes.setdefault(frs[k]['field'] // 1000, []).append(err)
+    print(f'from the track ({len(sh)} + {len(body)} bytes), variant {"fixed" if fixed else "float"}, decay {decay}:')
+    for key, errs in sorted(scenes.items()):
+        e = np.concatenate(errs)
+        print(f'  from {max(0, (key * 1000 - r["first"]) / 50):6.1f} s: {len(errs):4d} frames, error px median {np.median(e):5.2f}, '
+              f'95% {np.percentile(e, 95):5.2f}, max {e.max():6.1f}')
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     opts = {k[2:].split('=')[0]: k.split('=', 1)[1] for k in sys.argv[1:] if k.startswith('--') and '=' in k}
     variant = opts.get('variant', 'fixed'); decay = opts.get('decay', 'alt')
     r = R.load(args[0] if args else 'work/rec')
+    if '--track' in sys.argv:
+        return run_track(r, variant == 'fixed', decay)
     sym = R.symbols()
     f0 = r['first']
     n = 490

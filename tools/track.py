@@ -1,0 +1,235 @@
+"""track.py - the baked choreography: Push's recording (work/rec) as a per-25 Hz-frame track for the
+co-processor (PLAN.md step 3).
+
+    python tools/track.py [work/rec] [--out=build/track.bin]    # writes it, prints its size
+
+Frame k is Push's field first + 2k (Push has ticked twice). Per frame, from Push's own variables:
+  ball      x, y (s10.6), r (1/8 px)          the_ball_block
+  collider  x, y (s10.6), r (1/4 px)          particle_grid_collider_pos/radius (linked to the
+                                              ball in most scenes, hovering in the greets)
+  minsky    rotation and expansion shifts      (signed; 0 off) -> the global angle and scale
+  palette   id (PALETTES: the named one, or for Push's lerped palette the named one nearest its
+            contents - no fades, so a lerp snaps about half way; TAKEN, docs/decisions.md)
+  mode      bit 0 grid, 1 free particles, 2 text, 3 greets 1, 4 greets 2 (the layers)
+  text      id (5 code, 6 music, 7 revision), y (px)
+  emitter   config (3 on the ball, 4 greets rain, 6 wind tunnel; 0 none) and the constant force
+            (the 6502 runs the emitters itself: TAKEN)
+  total     grid particles
+Shape events (grid): at a grid scene's first frame, and where most origins jump (Push's morphs:
+add_verts, make_* with flag 1): the origins as polar (r px, theta - the frame's global angle,
+16-bit) for the particles, and how they start: 0 kept where they are (a morph: d = p - o_new),
+1 reset (at the origins), 2 all at a point (x, y). Push's grid has 500 in the fire spiral; the
+recording and the track hold 490 (TAKEN: 10 fewer).
+
+Encoding (build/track.bin): a header, the shape table, then a frame stream: a flags byte per frame,
+each set bit followed by its field (FLAG_*): ball/collider positions as signed-byte deltas in
+1/16 px when they fit, else absolute s10.6. decode() reads it back; tools/model.py --track runs from
+it, which is the check.
+"""
+import math
+import os
+import struct
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import rec as R     # noqa: E402
+
+FP = 65536.0
+PALETTES = ['seq_palette_all_black', 'seq_palette_green_white_ramp', 'seq_palette_red_magenta_ramp',
+            'seq_palette_red_additive', 'seq_palette_blue_cyan_ramp', 'seq_palette_red_yellow']
+PAL_RGB = {   # sequence-data.asm, 0x00BBGGRR, entries 1-14
+    'seq_palette_all_black': [0] * 14,
+    'seq_palette_green_white_ramp': [0x8000, 0x108010, 0x208020, 0x308030, 0x408040, 0x509050, 0x60a060, 0x70b070, 0x80c080, 0x90d090, 0xa0e0a0, 0xb0e0b0, 0xc0e0c0, 0xd0e0d0],
+    'seq_palette_red_magenta_ramp': [0x80, 0x100080, 0x200080, 0x300080, 0x400080, 0x500080, 0x600080, 0x700080, 0x800080, 0x900090, 0x8040a0, 0x7050b0, 0x6060c0, 0x5070d0],
+    'seq_palette_red_additive': [0x20, 0x40, 0x60, 0x80, 0xa0, 0xc0, 0x20e0, 0x40e0, 0x60e0, 0x80e0, 0xa0e0, 0xc0e0, 0xd0e0, 0xc0e0e0],
+    'seq_palette_blue_cyan_ramp': [0xa03000, 0xa04000, 0xa05000, 0xa06000, 0xb07000, 0xb08000, 0xc09000, 0xc0a000, 0xd0b020, 0xd0c040, 0xe0d060, 0xe0e080, 0xf0f0a0, 0xf0f0c0],
+    'seq_palette_red_yellow': [0x1080, 0x2080, 0x3080, 0x4080, 0x5080, 0x6080, 0x7080, 0x80a0, 0x90b0, 0xa0c0, 0xb0d0, 0xc0e0, 0xd0f0, 0xe0f0],
+}
+F_BALL, F_BALLABS, F_COLL, F_COLLABS, F_RADII, F_MINSKY, F_STATE, F_SHAPE = (1 << i for i in range(8))
+MODE_GRID, MODE_FREE, MODE_TEXT, MODE_G1, MODE_G2 = (1 << i for i in range(5))
+
+
+def rgb(v):
+    return np.array([v & 255, (v >> 8) & 255, (v >> 16) & 255], float)
+
+
+def palette_id(name, lerped):
+    if name != 'seq_palette_lerped':
+        return PALETTES.index(name)
+    got = np.array([rgb(int(v)) for v in lerped[1:15]])
+    errs = [((got - np.array([rgb(v) for v in PAL_RGB[p]])) ** 2).sum() for p in PALETTES]
+    return int(np.argmin(errs))
+
+
+def q(v):
+    """px -> s10.6, clamped to its range (+-512 px: far off screen either way)"""
+    return max(-32764, min(32764, int(round(v * 64)))) & ~3
+
+
+def frames(r):
+    """per 25 Hz frame: a dict of the track's values (the truth decode() must give back)"""
+    sym = R.symbols(); byname = {v: k for k, v in sym.items()}
+    a = lambda n: byname[n]
+    f0 = r['first']
+    A = 0.0; s = 1.0
+    out = []
+    prev_o = None
+    for k in range((len(r['vsync']) - f0) // 2):
+        f = f0 + 2 * k
+        tick, draw = list(r['tick_fns'][f]), list(r['draw_fns'][f])
+        mode = 0
+        if a('particle_grid_tick_all_dave_equation') in tick: mode |= MODE_GRID
+        if a('particle_dave_tick_all') in tick: mode |= MODE_FREE
+        if a('bits_draw_text') in draw: mode |= MODE_TEXT
+        if a('static_copy_screen') in draw:
+            mode |= MODE_G1 if int(r['static'][f]) == a('greetz1_mode9_no_adr') else MODE_G2
+        rot, exp_ = (int(v) for v in r['minsky'][f])
+        b = r['ball'][f] / FP; c = r['coll'][f] / FP
+        emit_p = int(r['emit_p'][f])
+        emitter = 0
+        for n in (3, 4, 6):
+            if emit_p == a(f'math_emitter_config_{n}'):
+                emitter = n
+        fr = dict(k=k, field=f, mode=mode, rot=rot, exp=exp_,
+                  ball=(q(b[1]), q(b[2])), ballr=int(round(b[7] * 8)),
+                  coll=(q(c[0]), q(c[1])), collr=int(round(c[2] * 4)),
+                  pal=palette_id(sym.get(int(r['pal_p'][f]), '?'), r['lerped'][f]),
+                  text=int(r['text'][f][0]) if mode & MODE_TEXT else 0,
+                  texty=int(round(r['text'][f][2] / FP)) if mode & MODE_TEXT else 0,
+                  emitter=emitter if mode & MODE_FREE else 0,
+                  force=(int(round(r['force'][f][0] / FP * 4096)), int(round(r['force'][f][1] / FP * 4096))),
+                  total=int(r['gtotal'][f]) if mode & MODE_GRID else 0, shape=None)
+        # the global angle and scale: Push's two ticks to this frame
+        for _ in range(2):
+            if rot:
+                A += math.copysign(2.0 ** -abs(rot), rot)
+            if exp_:
+                s *= 1 + math.copysign(2.0 ** -abs(exp_), exp_)
+        fr['A'] = A; fr['s'] = s
+        if mode & MODE_GRID:
+            o = r['grid'][f, :fr['total'], 4:6] / FP
+            jump = prev_o is None or len(prev_o) != len(o) or (np.hypot(*(prev_o - o).T) > 2).sum() > 100
+            if jump:
+                rad = np.hypot(o[:, 0], o[:, 1]) / s
+                th = (np.arctan2(o[:, 1], o[:, 0]) - A) / (2 * math.pi) * 65536 % 65536
+                fr['shape'] = (np.round(rad).astype(int), np.round(th).astype(int) & 0xFFFF)
+                p = r['grid'][f, :fr['total'], 0:2] / FP
+                fr['shape_pos'] = p                                         # (for the check only)
+                # how its particles start: at their origins, all at one point, or where they are
+                if np.median(np.hypot(*(p - o).T)) < 3:
+                    fr['start'] = (1, 0, 0)
+                elif np.hypot(*(p - p.mean(0)).T).max() < 8:
+                    fr['start'] = (2, q(p.mean(0)[0]), q(p.mean(0)[1]))
+                else:
+                    fr['start'] = (0, 0, 0)
+            prev_o = o
+        else:
+            prev_o = None
+        out.append(fr)
+    return out
+
+
+def encode(frs):
+    shapes = []; body = bytearray()
+    prev = dict(ball=None, coll=None, ballr=None, collr=None, rot=None, exp=None, state=None)
+    for fr in frs:
+        flags = 0; fields = bytearray()
+        for key, fd, fa in (('ball', F_BALL, F_BALLABS), ('coll', F_COLL, F_COLLABS)):
+            v = fr[key]; p = prev[key]
+            if p != v:
+                dx, dy = ((v[0] - p[0]) / 4, (v[1] - p[1]) / 4) if p else (999, 999)
+                if p and dx == int(dx) and dy == int(dy) and -128 <= dx < 128 and -128 <= dy < 128:
+                    flags |= fd; fields += struct.pack('<bb', int(dx), int(dy))
+                    v = (p[0] + int(dx) * 4, p[1] + int(dy) * 4)
+                else:
+                    flags |= fa; fields += struct.pack('<hh', *v)
+                prev[key] = v
+        if (fr['ballr'], fr['collr']) != (prev['ballr'], prev['collr']):
+            flags |= F_RADII; fields += struct.pack('<BB', min(255, fr['ballr']), min(255, fr['collr']))
+            prev['ballr'], prev['collr'] = fr['ballr'], fr['collr']
+        if (fr['rot'], fr['exp']) != (prev['rot'], prev['exp']):
+            flags |= F_MINSKY; fields += struct.pack('<bb', fr['rot'], fr['exp'])
+            prev['rot'], prev['exp'] = fr['rot'], fr['exp']
+        st = (fr['mode'], fr['pal'], fr['text'], fr['texty'], fr['emitter'], fr['force'], fr['total'])
+        if st != prev['state']:
+            flags |= F_STATE
+            fields += struct.pack('<BBBbBhhH', fr['mode'], fr['pal'], fr['text'], max(-128, min(127, fr['texty'])),
+                                  fr['emitter'], fr['force'][0], fr['force'][1], fr['total'])
+            prev['state'] = st
+        if fr['shape'] is not None:
+            flags |= F_SHAPE; fields += struct.pack('<BBhh', len(shapes), *fr['start']); shapes.append(fr['shape'])
+        body += bytes([flags]) + fields
+    sh = bytearray(struct.pack('<B', len(shapes)))
+    for rr, th in shapes:
+        sh += struct.pack('<H', len(rr)) + bytes(np.clip(rr, 0, 255).astype(np.uint8)) \
+            + bytes((th & 255).astype(np.uint8)) + bytes((th >> 8).astype(np.uint8))
+    return bytes(sh), bytes(body)
+
+
+def decode(sh, body, nframes):
+    i = 0; n = sh[0]; i = 1; shapes = []
+    for _ in range(n):
+        cnt, = struct.unpack_from('<H', sh, i); i += 2
+        rr = np.frombuffer(sh, np.uint8, cnt, i).astype(int); i += cnt
+        th = np.frombuffer(sh, np.uint8, cnt, i).astype(int) | (np.frombuffer(sh, np.uint8, cnt, i + cnt).astype(int) << 8)
+        i += 2 * cnt; shapes.append((rr, th))
+    out = []; j = 0
+    cur = dict(ball=(0, 0), coll=(0, 0), ballr=0, collr=0, rot=0, exp=0, mode=0, pal=0, text=0, texty=0,
+               emitter=0, force=(0, 0), total=0)
+    for k in range(nframes):
+        flags = body[j]; j += 1
+        cur['shape'] = None
+        if flags & F_BALL:
+            dx, dy = struct.unpack_from('<bb', body, j); j += 2; cur['ball'] = (cur['ball'][0] + dx * 4, cur['ball'][1] + dy * 4)
+        if flags & F_BALLABS:
+            cur['ball'] = struct.unpack_from('<hh', body, j); j += 4
+        if flags & F_COLL:
+            dx, dy = struct.unpack_from('<bb', body, j); j += 2; cur['coll'] = (cur['coll'][0] + dx * 4, cur['coll'][1] + dy * 4)
+        if flags & F_COLLABS:
+            cur['coll'] = struct.unpack_from('<hh', body, j); j += 4
+        if flags & F_RADII:
+            cur['ballr'], cur['collr'] = struct.unpack_from('<BB', body, j); j += 2
+        if flags & F_MINSKY:
+            cur['rot'], cur['exp'] = struct.unpack_from('<bb', body, j); j += 2
+        if flags & F_STATE:
+            (cur['mode'], cur['pal'], cur['text'], cur['texty'], cur['emitter'], fx, fy, cur['total']) = \
+                struct.unpack_from('<BBBbBhhH', body, j); j += 11; cur['force'] = (fx, fy)
+        if flags & F_SHAPE:
+            n, kind, px, py = struct.unpack_from('<BBhh', body, j); j += 6
+            cur['shape'] = shapes[n]; cur['start'] = (kind, px, py)
+        out.append(dict(cur))
+    return out
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    opts = {k[2:].split('=')[0]: k.split('=', 1)[1] for k in sys.argv[1:] if k.startswith('--') and '=' in k}
+    r = R.load(args[0] if args else 'work/rec')
+    frs = frames(r)
+    sh, body = encode(frs)
+    back = decode(sh, body, len(frs))
+    bad = 0
+    for a, b in zip(frs, back):
+        for key in ('ball', 'coll', 'ballr', 'collr', 'rot', 'exp', 'mode', 'pal', 'text', 'emitter', 'total'):
+            va, vb = a[key], b[key]
+            if key in ('ball', 'coll'):
+                if max(abs(va[0] - vb[0]), abs(va[1] - vb[1])) > 2:
+                    bad += 1
+            elif key == 'ballr' or key == 'collr':
+                if min(255, va) != vb:
+                    bad += 1
+            elif va != vb:
+                bad += 1
+    out = opts.get('out', 'build/track.bin')
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    open(out, 'wb').write(struct.pack('<HH', len(frs), len(sh)) + sh + body)
+    print(f'{len(frs)} frames; shapes {sh[0]} ({len(sh)} bytes), stream {len(body)} bytes '
+          f'({len(body) / len(frs):.2f} a frame); round trip: {bad} fields off')
+    import collections
+    print('palettes:', collections.Counter(PALETTES[f['pal']].replace('seq_palette_', '') for f in frs))
+
+
+if __name__ == '__main__':
+    main()
