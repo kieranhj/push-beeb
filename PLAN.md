@@ -62,7 +62,42 @@ The ball and the script never read the particles, so the whole choreography can 
 - **Music**: the SN conversion of Push.mod (space-trip-beeb `tools/sn/push.py`, 50 Hz VGI v3,
   ~16 KB; KC liked it 2026-11-24), on the host's interrupt. The bass mode as chosen there.
 
-## Estimates (to be measured: step 1)
+## Step 1, the spike: measured (jsbeeb, Master + 65C102 4 MHz, 2026-11-24)
+
+Push's 24 x 20 grid (480) around a ball on an ellipse, both engines' real work, MODE 1 double-buffered:
+
+| version | frames a second | note |
+|---|---|---|
+| every particle full path, host redraws and erases all | 9.1 | co-processor ~715 cycles a particle (by hand ~680), host ~316 |
+| cached output at home, a quarter of origins refreshed a frame | 14.6 | host now the limit (~220 a particle: 106K > 80K) |
+| **delta stream**: only changed particles, masked erase | 17.9 | co-processor the limit; host idle ~60% |
+| decay on alternate frames (x2), p cached, address only on a new pixel | 21.9 | full path 197 of 480 a frame |
+| refresh pre-pass (an eighth a frame), home shortcut, dirty counts | **24.4** (2.05 fields) | free-running flips |
+| the same, flips locked to 25 Hz | 22.3 | ~12% of frames take a third field |
+| ball at Push's fastest (6.2 px a 25 Hz frame) | 18.2 | full path 237 |
+
+Design changes it forced (in the code, src/para.6502's PASS):
+- **Delta drawing.** The co-processor keeps what it last sent each buffer (B0x/B1x) and sends only
+  changes: erase old (pattern bit 7, the particle's own pixel mask so neighbours survive) + draw
+  new; stream items are address hi (bit 7: line 2 in the next character row), lo, pattern; &FF
+  ends a frame. The host keeps no lists.
+- **Paths**: origin refresh (an eighth of particles a frame) or ball close -> full; at home (d = 0)
+  -> cached; moving -> full on alternate frames, decaying 2 frames' worth (d -= d/32), unchanged
+  between; the address is recomputed only for a new pixel or colour.
+- **Decay** x 0.984 a 25 Hz frame (= 0.992 at 50 Hz; Push 0.99): slightly slower home. Snap home
+  under 1 px.
+- Starting the co-processor: the Tube host's action 4 (`&0406`) never returns (it drops into its
+  idle loop), so host.6502 does the same steps itself and keeps control (MOS 3.20 addresses).
+- R1 (parasite to host, 24-byte FIFO, no host interrupt) is the stream.
+
+Go: the grid is ~25 Hz at full count with a gentle ball; the fast-ball scenes need more (below).
+
+Next tuning (when the engines are real): a RAM queue on the co-processor so it runs on while the
+host waits for the flip (it stalls once R1 is full); the push without multiplies (a table of
+offsets); the host has ~45% idle - move work there (e.g. the address); fewer particles in the
+fastest scenes if still short.
+
+## Estimates (before step 1; superseded above)
 
 65C02 cycles, by hand, ±30%. Host 2 MHz: 80,000 a 25 Hz frame; co-processor 4 MHz: 160,000.
 

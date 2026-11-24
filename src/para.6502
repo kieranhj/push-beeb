@@ -1,0 +1,430 @@
+\ ******************************************************************
+\ *	push-beeb spike (PLAN.md step 1): the co-processor (65C102, 4 MHz)
+\ *
+\ *	Push's particle grid (24 x 20, the Dave equation) around a ball on a
+\ *	fixed circular path. Per particle: the origin from (r, theta0) and
+\ *	the frame's angle (polar: PLAN.md), p = origin + d, the ball's push
+\ *	when close, d decays (x 0.98: Push's 0.99 at 25 Hz), the colour level
+\ *	from |d|, then 3 bytes to the host in R1 (its 24-byte FIFO): the
+\ *	screen address high (bit 7: line 2 is in the next character row) and
+\ *	low, the pattern (x mod 4 + 4 * level). &FF ends a frame. A particle
+\ *	at home (d = 0) sends its cached bytes; origins refresh a quarter a
+\ *	frame (the rotation is slow: 4 frames stale is < 0.2 px).
+\ *	Positions s10.6 (1/64 px), y up, origin mid-screen.
+\ ******************************************************************
+
+R1S = &FEF8                 ; parasite side: R1 status (bit 6 = not full)
+R1D = &FEF9
+
+ROT_STEP  = 3               ; angle a frame (65536 a turn): Push's Minsky 13 at 25 Hz is 2.55
+BALL_STEP = 160             ; the ball's path angle a frame
+BALL_RX   = 100             ; px
+BALL_RY   = 80
+BOXHI     = 12              ; R 48 px = 3072 (1/64 px): |diff| hi byte below this is close
+R_PUSH    = 48
+CX        = 160 * 64        ; screen centre, s10.6
+CY        = 128 * 64
+
+\ ---- zero page ----
+t1lo = &00 : t1hi = &02 : t3lo = &04 : t3hi = &06   ; quarter-square pointers: lo = a
+sinp = &08 : cosp = &0A
+tl   = &0C : bc = &0D : bs = &0E : plo = &0F : phi = &10
+oxl  = &11 : oxh = &12 : oyl = &13 : oyh = &14
+pxl  = &15 : pxh = &16 : pyl = &17 : pyh = &18
+ang  = &19                  ; 2 bytes
+bxl  = &1B : bxh = &1C : byl = &1D : byh = &1E
+exl  = &1F : exh = &20 : eyl = &21 : eyh = &22
+dxl  = &23 : dxh = &24 : dyl = &25 : dyh = &26
+ax   = &27 : ay = &28 : sx = &29 : sy = &2A
+lvl  = &2B
+frame = &2C                 ; 2 bytes
+bang = &2E                  ; 2 bytes, the ball's path angle
+stall = &30                 ; 3 bytes: R1-full spins (measurement)
+colb = &33 : yb = &34 : xf = &35
+phase = &36 : refall = &37          ; the origins refreshed this frame: i mod 4 = phase, or all
+mv = &38                            ; 2 bytes: full-path particles (measurement)
+bx0 = &3A : bxw = &3B : by0 = &3C : byw = &3D   ; the ball's box, hi bytes
+
+MACRO SETA
+    sta t1lo : sta t1hi : sta t3lo : sta t3hi
+ENDMACRO
+MACRO MULY
+    lda (t1lo), y : sta plo
+    lda (t1hi), y : sta phi
+    tya : eor #&ff : tay
+    sec
+    lda plo : sbc (t3lo), y : sta plo
+    lda phi : sbc (t3hi), y
+ENDMACRO
+MACRO EMITX arr
+{
+.w  bit R1S : bvs ok
+    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
+.ok lda arr, x : sta R1D
+}
+ENDMACRO
+MACRO EMITA
+{
+.w  bit R1S : bvs ok
+    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
+.ok sta R1D
+}
+ENDMACRO
+MACRO EMIT v
+{
+.w  bit R1S : bvs ok
+    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
+.ok lda v : sta R1D
+}
+ENDMACRO
+\ d -= d >> 5 and p -= d >> 5, 16-bit signed: (d >> 5) = SHL3[hi] | SHR5[lo], hi ASR5[hi]
+MACRO DECAY lo, hi, plo_, phi_
+    ldy hi : lda SHL3, y : ldy lo : ora SHR5, y : sta plo
+    ldy hi : lda ASR5, y : sta phi
+    sec : lda lo : sbc plo : sta lo : lda hi : sbc phi : sta hi
+    sec : lda plo_ : sbc plo : sta plo_ : lda phi_ : sbc phi : sta phi_
+ENDMACRO
+
+\ |d| < 1 px on this axis: 0
+MACRO SNAPAXIS lo, hi
+{
+    lda hi : beq pos
+    cmp #&ff : bne keep
+    lda lo : cmp #&c0 : bcc keep : bcs zero
+.pos
+    lda lo : cmp #&40 : bcs keep
+.zero
+    stz lo : stz hi
+.keep
+}
+ENDMACRO
+
+\ ---- origins due this frame (i = phase, phase + 8, ..; or all): (r, theta0 + ang) -> o; FORCE ----
+MACRO REFRESH base, n, step
+{
+    ldx phase
+.loop
+    \ the origin: theta = theta0 + ang; idx = theta >> 6 (1024 a turn); r cos, r sin
+    clc
+    lda GRID_THL + base, x : adc ang : sta tl
+    lda GRID_THH + base, x : adc ang + 1
+    tay
+    lda SINPG, y : sta sinp + 1
+    lda COSPG, y : sta cosp + 1
+    lda SHL2, y : ldy tl : ora SHR6, y : tay
+    lda (cosp), y : sta bc
+    lda (sinp), y : sta bs
+    lda GRID_R + base, x : SETA
+    ldy bc : MULY                   ; r x 128 cos -> / 2 = s10.6
+    cmp #&80 : ror a : sta OXH + base, x : ror plo : lda plo : sta OXL + base, x
+    ldy bs : MULY
+    cmp #&80 : ror a : sta OYH + base, x : ror plo : lda plo : sta OYL + base, x
+
+    lda #1 : sta FORCE + base, x
+    txa : clc : adc #step : tax
+    cpx #n : bcs @+ : jmp loop
+.@
+}
+ENDMACRO
+
+\ ---- one pass over particles base .. base + n - 1 (X indexes 0 .. n-1) ----
+\ The paths (PLAN.md "Measured"): an origin refresh (an eighth a frame) or the ball close (PXH/PYH,
+\ p's hi bytes, in its box) -> full; at home (d = 0) -> its cached bytes; moving, on its frame
+\ ((i + frame) even) -> full, decaying 2 frames' worth; on the other frame -> unchanged.
+\ Full: p = o + d, the push, decay, the colour and the pixel; the address only if those changed.
+\ Then the delta against what this buffer has.
+MACRO PASS base, n, bh, bl, bp
+{
+    ldx #0
+.particle
+    lda FORCE + base, x : beq @+    ; its origin was just refreshed
+    stz FORCE + base, x : jmp full
+.@
+    \ the ball close? p's hi bytes in the frame's box
+    lda PXH + base, x : sec : sbc bx0 : cmp bxw : bcs farb
+    lda PYH + base, x : sec : sbc by0 : cmp byw : bcs farb
+    jmp full
+.farb
+    lda DXL + base, x : ora DXH + base, x : ora DYL + base, x : ora DYH + base, x
+    beq home
+    txa : eor frame : lsr a : bcs home  ; not its frame: unchanged since the last
+    jmp fullfar
+.home
+    jmp delta
+
+.fullfar
+    sec
+    bra full2
+.full
+    clc
+.full2
+    php                             ; C: known far from the ball
+    inc mv : bne @+ : inc mv + 1         ; (measurement: the full path's count)
+.@
+    lda DXL + base, x : sta dxl : lda DXH + base, x : sta dxh
+    lda DYL + base, x : sta dyl : lda DYH + base, x : sta dyh
+    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
+    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
+    plp : bcs far
+    lda pxh : sec : sbc bx0 : cmp bxw : bcs far
+    lda pyh : sec : sbc by0 : cmp byw : bcs far
+    sec : lda bxl : sbc pxl : sta exl : lda bxh : sbc pxh : sta exh
+    sec : lda byl : sbc pyl : sta eyl : lda byh : sbc pyh : sta eyh
+    jsr push                        ; (out of line: changes d)
+    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
+    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
+.far
+    \ at home (a refresh): no decay, level 0
+    lda dxl : ora dxh : ora dyl : ora dyh : bne @+
+    lda pxh : sta PXH + base, x : lda pyh : sta PYH + base, x
+    stz lvl : jmp pixel
+.@
+    \ decay on its frame: d -= d >> 5 (2 frames of x 0.984), p with it
+    txa : eor frame : lsr a : bcc @+ : jmp decayed
+.@  DECAY dxl, dxh, pxl, pxh
+    DECAY dyl, dyh, pyl, pyh
+    \ under 1 px it snaps home (and p = o)
+    lda dxh : ora dyh : beq small
+    cmp #&ff : bne keep
+.small
+    SNAPAXIS dxl, dxh
+    SNAPAXIS dyl, dyh
+    lda dxl : ora dxh : ora dyl : ora dyh : bne keep
+    lda OXL + base, x : sta pxl : lda OXH + base, x : sta pxh
+    lda OYL + base, x : sta pyl : lda OYH + base, x : sta pyh
+.keep
+    lda dxl : sta DXL + base, x : lda dxh : sta DXH + base, x
+    lda dyl : sta DYL + base, x : lda dyh : sta DYH + base, x
+.decayed
+    lda pxh : sta PXH + base, x : lda pyh : sta PYH + base, x
+
+    \ the colour level from |d| hi bytes (4 px units), 0-7 each
+    lda dxh : bpl @+ : eor #&ff
+.@  cmp #8 : bcc @+ : lda #7
+.@  asl a : asl a : asl a : sta lvl
+    lda dyh : bpl @+ : eor #&ff
+.@  cmp #8 : bcc @+ : lda #7
+.@  ora lvl : tay : lda LEVEL, y : sta lvl
+
+    \ the pixel: X = p + CX (col = hi, x mod 4 = lo >> 6); y from CY - p
+.pixel
+    clc : lda pxl : adc #LO(CX) : sta pxl : lda pxh : adc #HI(CX)
+    cmp #80 : bcc @+ : jmp off      ; off the left (negative) or right
+.@
+    sta colb
+    cmp #79 : bne @+
+    lda pxl : cmp #&c0 : bcc @+ : jmp off   ; x = 319: the second pixel is off-screen
+.@
+    sec : lda #LO(CY) : sbc pyl : sta pyl : lda #HI(CY) : sbc pyh
+    cmp #64 : bcc @+ : jmp off      ; off the top or bottom
+.@  tay : lda SHL2, y : ldy pyl : ora SHR6, y
+    cmp #255 : bne @+ : jmp off     ; the second line is off-screen
+.@  sta yb
+    ldy pxl : lda SHR6, y : ora lvl : sta xf
+    \ unchanged pixel and colour: the address is too
+    lda OUTH + base, x : cmp #&ff : beq addr
+    lda colb : cmp LCOL + base, x : bne addr
+    lda yb : cmp LY + base, x : bne addr
+    lda xf : cmp OUTP + base, x : beq delta
+.addr
+    lda #2 : sta DIRTY + base, x    ; both buffers need it
+    \ the address: ROW[y] + COL[col] (PROWH's bit 7: y mod 8 = 7, line 2 is the next character row)
+    lda colb : sta LCOL + base, x : lda yb : sta LY + base, x
+    lda xf : sta OUTP + base, x
+    ldy yb : clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
+    ldy yb : lda PROWH, y : ldy colb : adc PCOLH, y : sta OUTH + base, x
+    bra delta
+.off
+    lda OUTH + base, x : cmp #&ff : beq @+
+    lda #2 : sta DIRTY + base, x
+.@  lda #&ff : sta OUTH + base, x
+.delta
+    lda DIRTY + base, x : bne @+ : jmp next    ; both buffers have it
+.@  dec DIRTY + base, x
+    \ what this buffer has for it (bh/bl/bp) vs now (OUTH/L/P): unchanged costs the host nothing;
+    \ else erase the old (pattern + &80) and draw the new
+    lda OUTH + base, x : cmp bh + base, x : bne changed
+    cmp #&ff : bne @+ : jmp next
+.@  lda OUTL + base, x : cmp bl + base, x : bne changed
+    lda OUTP + base, x : cmp bp + base, x : bne changed
+    jmp next
+.changed
+    lda bh + base, x : cmp #&ff : beq drawnew
+    EMITX bh + base
+    EMITX bl + base
+    lda bp + base, x : ora #&80 : EMITA
+.drawnew
+    lda OUTH + base, x : sta bh + base, x
+    cmp #&ff : bne @+ : jmp next
+.@
+    lda OUTL + base, x : sta bl + base, x
+    lda OUTP + base, x : sta bp + base, x
+    EMITX OUTH + base
+    EMITX OUTL + base
+    EMITX OUTP + base
+.next
+    inx
+    cpx #n : beq done
+    jmp particle
+.done
+}
+ENDMACRO
+
+SECTION Para, org = &0800, cmos = 1, filename = "PARA"
+.start
+    sei                             ; the host never talks to us: no Tube client interrupts
+    cld
+    ldx #&ff : txs
+    lda #HI(T1LO) : sta t1lo + 1
+    lda #HI(T1HI) : sta t1hi + 1
+    lda #HI(T3LO) : sta t3lo + 1
+    lda #HI(T3HI) : sta t3hi + 1
+    stz sinp : stz cosp
+    ldx #0
+.clr
+    stz DXL, x : stz DXH, x : stz DYL, x : stz DYH, x
+    stz DXL + 256, x : stz DXH + 256, x : stz DYL + 256, x : stz DYH + 256, x
+    lda #&ff : sta B0H, x : sta B0H + 256, x : sta B1H, x : sta B1H + 256, x
+    stz FORCE, x : stz FORCE + 256, x : stz DIRTY, x : stz DIRTY + 256, x
+    sta OUTH, x : sta OUTH + 256, x
+    inx : bne clr
+    stz ang : stz ang + 1 : stz frame : stz frame + 1 : stz bang : stz bang + 1
+    stz stall : stz stall + 1 : stz stall + 2
+    stz phase : lda #1 : sta refall : stz mv : stz mv + 1
+
+.frame_loop
+    \ ---- the frame's globals: the angle, the ball on its ellipse ----
+    clc : lda ang : adc #ROT_STEP : sta ang : bcc @+ : inc ang + 1
+.@
+    clc : lda bang : adc #LO(BALL_STEP) : sta bang : lda bang + 1 : adc #HI(BALL_STEP) : sta bang + 1
+    jsr ball_pos
+    lda refall : bne @+ : jmp due
+.@  stz phase : REFRESH 0, 240, 1 : REFRESH 240, GRID_N - 240, 1
+    jmp refreshed
+.due
+    REFRESH 0, 240, 8 : REFRESH 240, GRID_N - 240, 8
+.refreshed
+    lda frame : and #1 : beq @+ : jmp odd
+.@  PASS 0, 240, B0H, B0L, B0P
+    PASS 240, GRID_N - 240, B0H, B0L, B0P
+    jmp passed
+.odd
+    PASS 0, 240, B1H, B1L, B1P
+    PASS 240, GRID_N - 240, B1H, B1L, B1P
+.passed
+    stz refall
+    lda phase : inc a : and #7 : sta phase
+    lda #&ff : jsr send             ; end of frame
+    inc frame : bne @+ : inc frame + 1
+.@
+    jmp frame_loop
+
+\ the ball: bx = RX cos(bang), by = RY sin(bang), s10.6 (product of px x 128 sin, / 2)
+.ball_pos
+{
+    lda bang + 1 : tay
+    lda SINPG, y : sta sinp + 1
+    lda COSPG, y : sta cosp + 1
+    lda SHL2, y : ldy bang : ora SHR6, y : tay
+    lda (cosp), y : sta bc
+    lda (sinp), y : sta bs
+    lda #BALL_RX : SETA
+    ldy bc : MULY
+    cmp #&80 : ror a : sta bxh : ror plo : lda plo : sta bxl
+    lda #BALL_RY : SETA
+    ldy bs : MULY
+    cmp #&80 : ror a : sta byh : ror plo : lda plo : sta byl
+    \ the box: hi bytes of ball - R .. ball + R
+    sec : lda bxl : sbc #LO(R_PUSH * 64) : lda bxh : sbc #HI(R_PUSH * 64) : sta bx0
+    clc : lda bxl : adc #LO(R_PUSH * 64) : lda bxh : adc #HI(R_PUSH * 64) : sec : sbc bx0 : inc a : sta bxw
+    sec : lda byl : sbc #LO(R_PUSH * 64) : lda byh : sbc #HI(R_PUSH * 64) : sta by0
+    clc : lda byl : adc #LO(R_PUSH * 64) : lda byh : adc #HI(R_PUSH * 64) : sec : sbc by0 : inc a : sta byw
+    rts
+}
+
+\ A to R1 (a subroutine for the rare end marker)
+.send
+{
+.w  bit R1S : bvs ok
+    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
+.ok sta R1D
+    rts
+}
+
+\ ---- the quarter-square multiply (spike_tables.py): pointers' lo = a ----
+
+\ Y = b + 128; a * b -> A (hi), plo (lo)
+
+
+
+\ ---- one pass over particles base .. base + n - 1 (X indexes 0 .. n-1) ----
+
+
+
+\ the push: e = ball - p (16-bit), |e| -> px (< 64); d -= sign(e) |e|px c8 (s10.6)
+.push
+{
+    \ |ex| in px: |e| >> 6
+    lda exh : sta sx : bpl @+
+    sec : lda #0 : sbc exl : sta exl : lda #0 : sbc exh : sta exh
+.@  ldy exh : lda SHL2, y : ldy exl : ora SHR6, y : sta ax
+    lda eyh : sta sy : bpl @+
+    sec : lda #0 : sbc eyl : sta eyl : lda #0 : sbc eyh : sta eyh
+.@  ldy eyh : lda SHL2, y : ldy eyl : ora SHR6, y : sta ay
+    \ c8 = PUSH[ay][ax]
+    ldy ay
+    lda PUSHPG, y : sta plo + 1     ; (plo, phi as a pointer for a moment)
+    lda PUSHLO, y : ora ax : tay
+    lda #0 : sta plo
+    lda (plo), y : sta bc           ; c8 + 128
+    \ x: off = ax * c8
+    lda ax : SETA
+    ldy bc : MULY
+    sta phi
+    lda sx : bmi xneg               ; e > 0 (ball to the right): d -= off
+    sec : lda dxl : sbc plo : sta dxl : lda dxh : sbc phi : sta dxh : bra ydo
+.xneg
+    clc : lda dxl : adc plo : sta dxl : lda dxh : adc phi : sta dxh
+.ydo
+    lda ay : SETA
+    ldy bc : MULY
+    sta phi
+    lda sy : bmi yneg
+    sec : lda dyl : sbc plo : sta dyl : lda dyh : sbc phi : sta dyh
+    rts
+.yneg
+    clc : lda dyl : adc plo : sta dyl : lda dyh : adc phi : sta dyh
+    rts
+}
+
+\ ---- the tables and the particle state ----
+ALIGN 256
+INCLUDE "../build/tables_para.6502"
+ALIGN 256
+.DXL SKIP 512
+.DXH SKIP 512
+.DYL SKIP 512
+.DYH SKIP 512
+.OXL SKIP 512
+.OXH SKIP 512
+.OYL SKIP 512
+.OYH SKIP 512
+.OUTL SKIP 512
+.OUTH SKIP 512
+.OUTP SKIP 512
+.PXH SKIP 512                       ; p's hi bytes (the ball test)
+.PYH SKIP 512
+.LCOL SKIP 512                      ; the last pixel's column and line
+.LY SKIP 512
+.FORCE SKIP 512                     ; the origin was refreshed: take the full path
+.DIRTY SKIP 512                     ; buffers still to be told of a change (2, 1, 0)
+.B0H SKIP 512                       ; what each buffer was last sent (&FF: nothing)
+.B0L SKIP 512
+.B0P SKIP 512
+.B1H SKIP 512
+.B1L SKIP 512
+.B1P SKIP 512
+.end
+ENDSECTION
+
+PRINT "PARA &", ~start, "-&", ~end, " (", end - start, " bytes)"

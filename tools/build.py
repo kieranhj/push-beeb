@@ -1,0 +1,39 @@
+"""build.py - the spike's disc: build/push.ssd (!BOOT = the host program, PARA = the co-processor's).
+
+    python tools/build.py
+
+Baron 0.6.0 from $BARON, bin/ or ../linear-roto/bin (as space-trip-beeb).
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def baron():
+    for c in (os.environ.get('BARON'), os.path.join(ROOT, 'bin', 'baron.exe'),
+              os.path.join(ROOT, '..', 'linear-roto', 'bin', 'baron.exe'), shutil.which('baron')):
+        if c and os.path.exists(c):
+            return c
+    sys.exit('baron not found: set BARON or put baron.exe in bin/')
+
+
+def main():
+    os.chdir(ROOT)
+    os.makedirs('build', exist_ok=True)
+    subprocess.run([sys.executable, 'tools/spike_tables.py', 'build/tables_para.6502', 'build/tables_host.6502'], check=True)
+    r = subprocess.run([baron(), '--warn', '2', '-o', 'build/push.ssd', '--title', 'PUSH', '--opt', '2',
+                        '--symbols', 'build/push.json', 'src/host.6502', 'src/para.6502'],
+                       capture_output=True, text=True)
+    sys.stdout.write(r.stdout); sys.stderr.write(r.stderr)
+    if r.returncode:
+        sys.exit(f'baron failed ({r.returncode})')
+    with open('build/push.lst', 'w') as f:        # the listing, for tools/prof_para.mjs
+        subprocess.run([baron(), '-v', 'src/host.6502', 'src/para.6502'], stdout=f, stderr=subprocess.STDOUT)
+    print('Built build/push.ssd')
+
+
+if __name__ == '__main__':
+    main()
