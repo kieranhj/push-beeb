@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TUNE = 'D:/beeb/mine/space-trip-beeb/work/push/push.vgi'    # tools/sn/push.py there (50 Hz)
 
 
 def baron():
@@ -24,6 +25,15 @@ def main():
     os.chdir(ROOT)
     os.makedirs('build', exist_ok=True)
     subprocess.run([sys.executable, 'tools/spike_tables.py', 'build/tables_para.6502', 'build/tables_host.6502'], check=True)
+    if not os.path.exists('build/track_para.6502'):
+        subprocess.run([sys.executable, 'tools/track.py'], check=True)
+    # the music: the player (beebasm) and the tune split at 16 KB (bank 4, then HAZEL: src/music.asm)
+    beebasm = shutil.which('beebasm') or 'D:/beeb/bin/beebasm.exe'
+    subprocess.run([beebasm, '-i', 'src/music.asm', '-D', 'VGI_UNROLL=1', '-D', 'VGI_V3=1'], check=True,
+                   capture_output=True)
+    tune = open(TUNE, 'rb').read()
+    open('build/TUNEA', 'wb').write(tune[:16384]); open('build/TUNEB', 'wb').write(tune[16384:])
+    assert len(tune) - 16384 <= 1024, 'the tune overruns its HAZEL tail'
     r = subprocess.run([baron(), '--warn', '2', '-o', 'build/push.ssd', '--title', 'PUSH', '--opt', '2',
                         '--symbols', 'build/push.json', 'src/host.6502', 'src/para.6502'],
                        capture_output=True, text=True)

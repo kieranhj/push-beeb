@@ -22,6 +22,14 @@ hstall = &80                 ; 3 bytes
 col = &83 : yy = &84 : pat = &85 : flg = &86
 vcount = &87 : lastflip = &88       ; fields (the VSync event), and at the last flip
 EVNTV = &0220
+MUSIC_INIT = &2000 : MUSIC_TICK = &2003
+musicon = &A8                       ; (the player's zero page: &A0-&A3)
+fpend = &A9                         ; fields not yet sent to the co-processor
+palpend = &89 : palcur = &8A        ; the palette asked for, and shown
+cxl = &8B : cxh = &8C : cyl = &8D : cyh = &8E : cr = &8F   ; a ball (screen px; radius)
+x0l = &90 : x0h = &91 : x1l = &92 : x1h = &93 : yl = &94 : yh = &95
+dyi = &96 : hw = &97 : b0 = &98 : nb = &99 : tmp = &9A
+ASSERT tmp < &A0
 
 MACRO RD
 {
@@ -44,6 +52,10 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     sei
     ldx #&ff : txs
     lda #&0f : sta R1S              ; clear Q, I, J, M: no Tube IRQs or NMIs either side
+    \ WRCHV back to the MOS's own (its default vector table, at (&FFB7)): we call OSWRCH later
+    \ (the palette), and the co-processor's hook would bring us back here
+    lda &ffb7 : sta a1 : lda &ffb8 : sta a1 + 1
+    ldy #&0e : lda (a1), y : sta &020e : iny : lda (a1), y : sta &020f
 .@  bit R1S : bpl @+ : lda R1D : bra @-
 .@  bit &fee2 : bpl @+ : lda &fee3 : bra @-
 .@  bit &fee4 : bpl @+ : lda &fee5 : bra @-
@@ -63,16 +75,32 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda #1 : sta buf
     stz frames : stz frames + 1 : stz hstall : stz hstall + 1 : stz hstall + 2
     \ count fields: the VSync event (4), through the MOS's interrupt handler
+    stz musicon
     lda #LO(vsync_event) : sta EVNTV : lda #HI(vsync_event) : sta EVNTV + 1
     lda #14 : ldx #4 : jsr OSBYTE   ; enable event 4
-    stz vcount : stz lastflip
+    stz vcount : stz lastflip : stz fpend
+    lda #&ff : sta palpend : sta palcur
+    \ the music: the tune's tail into HAZEL, the player started (bank 4 and HAZEL paged in)
+    lda &f4 : pha
+    lda #4 : sta &f4 : sta &fe30
+    lda ACCCON : ora #8 : sta ACCCON    ; Y: HAZEL at &C000
+    ldx #0
+.@  lda &2c00, x : sta &c000, x : lda &2d00, x : sta &c100, x : lda &2e00, x : sta &c200, x
+    lda &2f00, x : sta &c300, x : inx : bne @-
+    lda #&24 : ldx #&00 : ldy #&80 : sec   ; the ring page, the tune at &8000, loop
+    jsr MUSIC_INIT
+    lda ACCCON : and #&f7 : sta ACCCON
+    pla : sta &f4 : sta &fe30
+    lda #1 : sta musicon
+    lda vcount : sta lastflip           ; (the fields of the load don't count)
+    stz ballr0 : stz ballr0 + 1                 ; no ball in either buffer yet
     cli
 
 .frame
     \ ---- the stream: draw, or erase (pattern bit 7) with the particle's own pixel mask ----
 .particle
     RD
-    cmp #&ff : bne @+ : jmp endframe
+    cmp #&30 : bcs @+ : jmp command ; below &30: a command (no screen address is)
 .@  bpl @+ : jmp wrap
 .@  sta a1 + 1
     RD : sta a1
@@ -116,20 +144,151 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     ldy pat : lda EMB, y : ldy #8 : and (a2), y : sta (a2), y
 .@  jmp particle
 
+\ ---- commands: &00 end of frame, &01 id palette, &02 xl xh yl yh r the ball ----
+.command
+    cmp #1 : beq palcmd
+    cmp #2 : beq ballcmd
+\ the end of the frame: this buffer's new ball (drawn last, so nothing else touches it), the flip
 .endframe
+    ldx buf : lda ballr0, x : beq flip
+    jsr ball_load : jsr ball_eor
 .flip
     \ 25 Hz: show it at the second field after the last flip (or the next, if late)
 .@  lda vcount : sec : sbc lastflip : cmp #2 : bcc @-
     lda ACCCON : eor #5 : sta ACCCON
-    lda vcount : sta lastflip
+    lda vcount : sec : sbc lastflip     ; the fields this frame took -> the co-processor (time):
+    clc : adc fpend : sta fpend         ; never waiting for R1 (the co-processor drains it only at
+    bit R1S : bvc @+                    ; its frames' starts, and may be sending meanwhile)
+    sta R1D : stz fpend
+.@  lda vcount : sta lastflip
     lda buf : eor #1 : sta buf
     inc frames : bne @+ : inc frames + 1
+.@  lda palpend : cmp palcur : beq @+
+    sta palcur : jsr set_palette
 .@  jmp frame
+.palcmd
+    RD : sta palpend
+    jmp particle
+\ the ball: erase this buffer's old one first (EOR: exact, whatever was drawn since), keep the new
+.ballcmd
+    ldx buf : lda ballr0, x : beq @+
+    jsr ball_load : jsr ball_eor
+.@  ldx buf
+    RD : sta ballxl0, x : RD : sta ballxh0, x
+    RD : sta ballyl0, x : RD : sta ballyh0, x
+    RD : sta ballr0, x
+    jmp particle
+
+.ball_load                          ; X = buffer
+    lda ballxl0, x : sta cxl : lda ballxh0, x : sta cxh
+    lda ballyl0, x : sta cyl : lda ballyh0, x : sta cyh
+    lda ballr0, x : sta cr
+    rts
+
+\ a filled circle of colour 3, EOR, clipped to 320 x 256: rows dy = -r .. r, each the span
+\ cx +- CIRC[r * 32 + |dy|]
+.ball_eor
+{
+    lda cr : cmp #32 : bcc @+ : lda #31 : sta cr
+.@  lda #0 : sec : sbc cr : sta dyi        ; dy = -r
+.row
+    \ y = cy - dy (16-bit; the screen's y down: cy is already screen y)
+    ldx #0 : lda dyi : bpl @+ : ldx #&ff
+.@  stx tmp
+    clc : lda cyl : adc dyi : sta yl : lda cyh : adc tmp : sta yh
+    bne nextrow                     ; above the top or below the bottom
+    \ the half-width
+    lda dyi : bpl @+ : eor #&ff : inc a
+.@  sta tmp
+    lda cr : asl a : asl a : asl a : asl a : asl a : ora tmp : tay      ; r * 32 + |dy| (r < 8)
+    lda cr : lsr a : lsr a : lsr a : clc : adc #HI(CIRC) : sta circp + 2  ; (r * 32) >> 8
+.circp
+    lda CIRC, y : sta hw
+    \ x0 = cx - hw, x1 = cx + hw, clipped to 0..319
+    sec : lda cxl : sbc hw : sta x0l : lda cxh : sbc #0 : sta x0h
+    clc : lda cxl : adc hw : sta x1l : lda cxh : adc #0 : sta x1h
+    lda x1h : bmi nextrow           ; all left of the screen
+    lda x0h : bmi clipl
+    cmp #2 : bcs nextrow : cmp #1 : bne @+
+    lda x0l : cmp #64 : bcs nextrow ; x0 >= 320
+    bra @+
+.clipl
+    stz x0l : stz x0h
+.@  lda x1h : beq @+ : cmp #1 : bne clipr
+    lda x1l : cmp #64 : bcc @+      ; x1 < 320
+.clipr
+    lda #LO(319) : sta x1l : lda #HI(319) : sta x1h
+.@  jsr span
+.nextrow
+    lda dyi : cmp cr : beq done
+    inc dyi : jmp row
+.done
+    rts
+}
+
+\ EOR colour 3 over pixels x0..x1 (0..319) of line yl
+.span
+{
+    \ the bytes: b0 = x0 >> 2, nb = (x1 >> 2) - b0
+    lda x0h : lsr a : lda x0l : ror a : lsr a : sta b0
+    lda x1h : lsr a : lda x1l : ror a : lsr a : sec : sbc b0 : sta nb
+    ldy yl : ldx b0
+    clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
+    lda x0l : and #3 : tax : lda LMASK, x : sta tmp
+    lda x1l : and #3 : tax
+    lda nb : bne wide
+    lda tmp : and RMASK, x : eor (a1) : sta (a1)
+    rts
+.wide
+    lda tmp : eor (a1) : sta (a1)
+    ldy #8
+.mid
+    dec nb : beq last
+    lda #&ff : eor (a1), y : sta (a1), y
+    tya : clc : adc #8 : tay
+    bra mid
+.last
+    lda RMASK, x : eor (a1), y : sta (a1), y
+    rts
+}
+
+\ the palette: logical 1-3 to PALC[id * 3 ..] (the decided colours, PLAN.md), through VDU 19
+.set_palette
+{
+    lda palcur : asl a : clc : adc palcur : tax     ; id * 3
+    ldy #1
+.loop
+    lda #19 : jsr OSWRCH : tya : jsr OSWRCH
+    lda PALC, x : jsr OSWRCH
+    lda #0 : jsr OSWRCH : jsr OSWRCH : jsr OSWRCH
+    inx : iny : cpy #4 : bne loop
+    rts
+}
+\ track.py PALETTES: black; green-white; red-magenta; red additive (fire); blue-cyan; red-yellow
+.PALC
+    EQUB 0, 0, 0
+    EQUB 2, 6, 7
+    EQUB 1, 5, 7
+    EQUB 1, 3, 7
+    EQUB 4, 6, 7
+    EQUB 1, 3, 7
+.ballxl0 SKIP 2 : .ballxh0 SKIP 2 : .ballyl0 SKIP 2 : .ballyh0 SKIP 2 : .ballr0 SKIP 2
 
 .vsync_event
-    cmp #4 : bne @+
+    cmp #4 : bne out
     inc vcount
-.@  rts
+    lda musicon : beq out
+    \ the music's 50 Hz frame: bank 4 and HAZEL in, the player, back
+    php : pha : txa : pha : tya : pha
+    lda &f4 : pha
+    lda #4 : sta &f4 : sta &fe30
+    lda ACCCON : ora #8 : sta ACCCON
+    jsr MUSIC_TICK
+    lda ACCCON : and #&f7 : sta ACCCON
+    pla : sta &f4 : sta &fe30
+    pla : tay : pla : tax : pla : plp
+.out
+    rts
 
 ALIGN 256
 INCLUDE "../build/tables_host.6502"
@@ -137,5 +296,19 @@ ALIGN 256
 .end
 ENDSECTION
 
-ASSERT end <= &3000
+ASSERT end <= &2000                 ; the music player (src/music.asm) from &2000
+
+\ the music: the player at &2000 (src/music.asm), its ring at &2400; the tune at &8000 in bank 4,
+\ its tail (TUNEB, loaded at &2C00) copied on into HAZEL at &C000
+SECTION Music, org = &2000, load = &FFFF2000, exec = &FFFF2000, filename = "MUSIC"
+    INCBIN "../build/MUSIC"
+ENDSECTION
+SECTION TuneA, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "TUNEA"
+    INCBIN "../build/TUNEA"
+ENDSECTION
+SECTION TuneB, org = &2C00, load = &FFFF2C00, exec = &FFFF2C00, filename = "TUNEB"
+.tuneb
+    INCBIN "../build/TUNEB"
+.tuneb_end
+ENDSECTION
 PRINT "HOST &", ~start, "-&", ~end, " (", end - start, " bytes)"

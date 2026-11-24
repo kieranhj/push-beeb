@@ -11,12 +11,11 @@ Co-processor tables:
   T1, T3   quarter squares, lo and hi pages of 511 each: T1[k] = (k-128)^2 div 4, T3[k] =
            (k-127)^2 div 4, so with a pointer at T + a and Y = b + 128 (and Y' = Y eor &FF):
            a * b = T1[a + Y] - T3[a + Y']  for a 0..255, b -128..127
-  PUSH     64 x 64: the push factor for a particle (dx, dy) px from the ball (Push's Dave
-           equation): maxpush (1 - dist / R) for dist < R, else 0; x 64, +128. Page dy / 4,
-           index (dy mod 4) * 64 + dx
+  PUSH     64 x 64: |dx|, |dy| px -> distance in half pixels (page dy / 4, index (dy mod 4) * 64
+           + dx); CRSTEP the co-processor's factor table step per radius; ROT* the angle step
+           per Minsky shift
   LEVEL    8 x 8 by |displacement| in 4 px units (hi bytes): the colour level 0-4, x 4 (the host
            pattern index adds x mod 4)
-  grid     Push's particle_grid_make 24 x 20, spacing 11, from (-137.5, -104.5): r, theta0
 Host tables (MODE 1 at &3000, 640 bytes a character row):
   ROW      address of line y's first byte; NEXT the step to line y + 1 (1, or 633 from a row's
            last line); COL the offset of character column c
@@ -43,30 +42,27 @@ def main():
     sint = [max(-127, min(127, round(128 * math.sin(2 * math.pi * i / 1024)))) + 128 for i in range(1280)]
     t1 = [((k - 128) ** 2) // 4 for k in range(512)]
     t3 = [((k - 127) ** 2) // 4 for k in range(512)]
-    push = []
-    for dy in range(64):
-        for dx in range(64):
-            d = math.hypot(dx, dy)
-            c = MAXPUSH * (1 - d / R_PUSH) if d < R_PUSH else 0.0
-            push.append(round(c * 64) + 128)
+    # DIST: |dx|, |dy| px -> the distance in half pixels (the push factor is CR[DIST], CR rebuilt
+    # by the co-processor for the frame's radius: CR[i] = 128 + max(0, 64 maxpush (1 - (i/2) / R)),
+    # from 64 maxpush down by CRSTEP[collr] (8.8) a half pixel; collr = R in quarter pixels)
+    push = [min(255, round(2 * math.hypot(dx, dy))) for dy in range(64) for dx in range(64)]
+    crstep = [0] + [round(64 * MAXPUSH / (2 * (c / 4)) * 256) for c in range(1, 256)]
+    # ROTSTEP: Push's Minsky rotation 2^-k rad a tick, two ticks a frame, in 1/256 of a 65536 turn
+    rot = []
+    for k in range(-16, 16):
+        v = 0 if k == 0 else round((2.0 ** -abs(k)) * 2 * 65536 / (2 * math.pi) * 256) * (1 if k > 0 else -1)
+        rot.append(v & 0xFFFFFF)
     level = []
     for hx in range(8):
         for hy in range(8):
             d = 4 * math.hypot(hx + 0.5, hy + 0.5) if (hx or hy) else 0
             level.append(min(4, int(d / 6)) * 4)
-    gx, gy = [], []
-    for j in range(20):
-        for i in range(24):
-            gx.append(-137.5 + 11 * i); gy.append(-104.5 + 11 * j)
-    rr = [min(255, round(math.hypot(x, y))) for x, y in zip(gx, gy)]
-    th = [round(math.atan2(y, x) / (2 * math.pi) * 65536) & 0xFFFF for x, y in zip(gx, gy)]
-    n = len(rr)
-    assert n == 480
-    pad = lambda v: v + [0] * (512 - len(v))
     out += ['ALIGN 256'] + eq('SINT', sint)
     out += ['ALIGN 256'] + eq('T1LO', [v & 255 for v in t1]) + eq('T1HI', [v >> 8 for v in t1])
     out += eq('T3LO', [v & 255 for v in t3]) + eq('T3HI', [v >> 8 for v in t3])
     out += eq('PUSH', push)
+    out += ['ALIGN 256'] + eq('CRSTEPL', [v & 255 for v in crstep]) + eq('CRSTEPH', [min(255, v >> 8) for v in crstep])
+    out += eq('ROTL', [v & 255 for v in rot]) + eq('ROTM', [(v >> 8) & 255 for v in rot]) + eq('ROTH', [v >> 16 for v in rot])
     out += ['ALIGN 256'] + eq('LEVEL', level)
     out += ['.SINPG'] + [f'    EQUB HI(SINT) + {v >> 6}' for v in range(256)]
     out += ['.COSPG'] + [f'    EQUB HI(SINT) + {(v >> 6) + 1}' for v in range(256)]
@@ -79,9 +75,6 @@ def main():
     out += eq('ASR5', [((v - 256 if v > 127 else v) >> 5) & 255 for v in range(256)])
     out += eq('SHL1', [(v << 1) & 255 for v in range(256)]) + eq('SHR7', [v >> 7 for v in range(256)])
     out += eq('ASR7', [((v - 256 if v > 127 else v) >> 7) & 255 for v in range(256)])
-    out += ['ALIGN 256'] + eq('GRID_R', pad(rr)) + eq('GRID_THL', pad([t & 255 for t in th])) \
-        + eq('GRID_THH', pad([t >> 8 for t in th]))
-    out += [f'GRID_N = {n}', '']
     prow = [0x3000 + (y >> 3) * 640 + (y & 7) for y in range(256)]
     out += ['ALIGN 256'] + eq('PROWL', [a & 255 for a in prow]) + eq('PROWH', [(a >> 8) | (0x80 if (y & 7) == 7 else 0) for y, a in enumerate(prow)])
     out += eq('PCOLL', [(c * 8) & 255 for c in range(80)]) + eq('PCOLH', [(c * 8) >> 8 for c in range(80)])
@@ -111,6 +104,14 @@ def main():
     em = [0xFF ^ (mk(xf) | (mk(xf + 1) if xf < 3 else 0)) for _ in range(5) for xf in range(4)]
     emb = [0xFF ^ mk(0) if xf == 3 else 0xFF for _ in range(5) for xf in range(4)]
     out += eq('EM', em) + eq('EMB', emb)
+    # the ball: CIRC[r * 32 + dy] = the half-width of row dy of a filled circle of radius r (1-31);
+    # LMASK[k] / RMASK[k]: MODE 1 colour 3 in pixels k..3 / 0..k of a byte
+    circ = [0] * (32 * 32)
+    for r_ in range(1, 32):
+        for dy in range(r_ + 1):
+            circ[r_ * 32 + dy] = int(math.isqrt(int(r_ * r_ + r_ - dy * dy)))
+    out += ['ALIGN 256'] + eq('CIRC', circ)
+    out += eq('LMASK', [sum(mk(j) for j in range(k, 4)) for k in range(4)]) + eq('RMASK', [sum(mk(j) for j in range(0, k + 1)) for k in range(4)])
     open(sys.argv[2], 'w').write('\n'.join(out) + '\n')
 
 

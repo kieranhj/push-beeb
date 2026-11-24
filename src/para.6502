@@ -1,15 +1,19 @@
 \ ******************************************************************
-\ *	push-beeb spike (PLAN.md step 1): the co-processor (65C102, 4 MHz)
+\ *	push-beeb: the co-processor (65C102, 4 MHz) - Push's particle grid
+\ *	played from the baked track (tools/track.py; PLAN.md, the brief)
 \ *
-\ *	Push's particle grid (24 x 20, the Dave equation) around a ball on a
-\ *	fixed circular path. Per particle: the origin from (r, theta0) and
-\ *	the frame's angle (polar: PLAN.md), p = origin + d, the ball's push
-\ *	when close, d decays (x 0.98: Push's 0.99 at 25 Hz), the colour level
-\ *	from |d|, then 3 bytes to the host in R1 (its 24-byte FIFO): the
-\ *	screen address high (bit 7: line 2 is in the next character row) and
-\ *	low, the pattern (x mod 4 + 4 * level). &FF ends a frame. A particle
-\ *	at home (d = 0) sends its cached bytes; origins refresh a quarter a
-\ *	frame (the rotation is slow: 4 frames stale is < 0.2 px).
+\ *	Each 25 Hz frame: the track's next frame (ball, push collider and
+\ *	radius, Minsky shifts -> a 24-bit global angle and a 8.16 scale,
+\ *	palette, mode, shape events), then the grid (Push's Dave equation,
+\ *	src as the step-1 spike: polar origins refreshed an eighth a frame,
+\ *	the push, decay on alternate frames, colour from |d|), streamed to
+\ *	the host as a delta against what each screen buffer has.
+\ *	The stream (R1, 24-byte FIFO): a byte >= &30 is a particle's screen
+\ *	address hi (bit 7: line 2 in the next character row), then lo, then
+\ *	the pattern (x mod 4 + 4 * level; bit 7: erase). Below &30, commands:
+\ *	  &00            end of frame
+\ *	  &01 id         palette (track.py PALETTES)
+\ *	  &02 xl xh yl yh r   the ball: screen x, y (16-bit), radius px
 \ *	Positions s10.6 (1/64 px), y up, origin mid-screen.
 \ ******************************************************************
 
@@ -17,15 +21,15 @@ OSWRCH = &FFEE : OSWORD = &FFF1 : OSCLI = &FFF7
 HOST_ENTRY = &0E00          ; host.6502's host_entry
 R1S = &FEF8                 ; parasite side: R1 status (bit 6 = not full)
 R1D = &FEF9
-
-ROT_STEP  = 3               ; angle a frame (65536 a turn): Push's Minsky 13 at 25 Hz is 2.55
-BALL_STEP = 160             ; the ball's path angle a frame
-BALL_RX   = 100             ; px
-BALL_RY   = 80
-BOXHI     = 12              ; R 48 px = 3072 (1/64 px): |diff| hi byte below this is close
-R_PUSH    = 48
 CX        = 160 * 64        ; screen centre, s10.6
 CY        = 128 * 64
+MAXN      = 490             ; particles (two passes: 0-239, 240-489)
+CMD_END = 0 : CMD_PAL = 1 : CMD_BALL = 2
+
+\ the track's frame flags and mode bits (tools/track.py)
+F_BALL = 1 : F_BALLABS = 2 : F_COLL = 4 : F_COLLABS = 8 : F_RADII = 16 : F_MINSKY = 32 : F_STATE = 64 : F_SHAPE = 128
+MODE_GRID = 1 : MODE_FREE = 2
+FPOOL = 400                 ; free particles (Push: 500; TAKEN, docs/decisions.md)
 
 \ ---- zero page ----
 t1lo = &00 : t1hi = &02 : t3lo = &04 : t3hi = &06   ; quarter-square pointers: lo = a
@@ -33,23 +37,56 @@ sinp = &08 : cosp = &0A
 tl   = &0C : bc = &0D : bs = &0E : plo = &0F : phi = &10
 oxl  = &11 : oxh = &12 : oyl = &13 : oyh = &14
 pxl  = &15 : pxh = &16 : pyl = &17 : pyh = &18
-ang  = &19                  ; 2 bytes
-bxl  = &1B : bxh = &1C : byl = &1D : byh = &1E
+ang  = &19                  ; 2 bytes (with angf: 24-bit, 65536 a turn)
+bxl  = &1B : bxh = &1C : byl = &1D : byh = &1E      ; the push collider (s10.6)
 exl  = &1F : exh = &20 : eyl = &21 : eyh = &22
 dxl  = &23 : dxh = &24 : dyl = &25 : dyh = &26
 ax   = &27 : ay = &28 : sx = &29 : sy = &2A
 lvl  = &2B
 frame = &2C                 ; 2 bytes
-bang = &2E                  ; 2 bytes, the ball's path angle
 stall = &30                 ; 3 bytes: R1-full spins (measurement)
 colb = &33 : yb = &34 : xf = &35
-phase = &36 : refall = &37          ; the origins refreshed this frame: i mod 4 = phase, or all
-mv = &38                            ; 2 bytes: full-path particles (measurement)
-bx0 = &3A : bxw = &3B : by0 = &3C : byw = &3D   ; the ball's box, hi bytes
+phase = &36                 ; the origins refreshed this frame: i mod 8 = phase
+mv = &38                    ; 2 bytes: full-path particles (measurement)
+bx0 = &3A : bxw = &3B : by0 = &3C : byw = &3D   ; the collider's box, hi bytes
+angf = &3E                  ; the angle's fraction
+sc0 = &40 : sc1 = &41 : sc2 = &42   ; the scale, 8.16
+rot = &43 : expn = &44 : mode = &45 : pal = &46
+total = &47                 ; 2 bytes
+lim0 = &49 : lim1 = &4A     ; particles live in each pass
+ballx = &4B : bally = &4D   ; the ball (s10.6), 2 bytes each
+ballr = &4F : collr = &50   ; 1/8 px, 1/4 px
+tp = &51                    ; 2 bytes: the track stream
+fleft = &53 : chunkno = &54
+zxsrc = &55 : zxdst = &57 : zxofs = &59 : zxbit = &5A : zxwrk = &5B   ; the ZX02 depacker's
+flags = &5D : gridlive = &5E : alloff = &5F : palsent = &60
+dA = &62                    ; 3 bytes: the angle a frame
+shape = &65 : skind = &66 : spx = &67 : spy = &69   ; a pending shape event (spx, spy 2 bytes)
+tmp = &6B : tmp2 = &6C : tmp3 = &6D
+debt = &6E                  ; fields behind the track (the host's flips: it sends fields a frame)
+skipping = &6F              ; a track frame read and not drawn: no host commands
+tframe = &70                ; 2 bytes: track frames read (tools/shots.mjs)
+live = &72                  ; the engine whose particles are on screen: 0 none, 1 grid, 2 free
+want = &73                  ; the engine the track asks for
+clearing = &74              ; frames left clearing the old engine's particles (both buffers)
+emitter = &75 : fx2 = &76 : fy2 = &78   ; the emitter (3, 4, 6; 0 none); 2 x force (1/4096 px), 2 bytes each
+etimer = &7A                ; 2 bytes, 8.8 ticks to the next spawn
+ephase = &7C                ; 2 bytes, the emitter's sine phase (65536 a turn)
+seed = &7E                  ; 2 bytes, the random numbers
+cursor = &80                ; 2 bytes, the spawn search
+flim0 = &82 : flim1 = &83   ; the free pool's two passes
+vxl = &84 : vxh = &85 : vyl = &86 : vyh = &87
+apt = &88                   ; 2 bytes
+bhp = &8A : blp = &8C : bpp = &8E   ; the frame's buffer arrays (2 bytes each)
+ASSERT bpp + 1 < &100
+ASSERT debt < &100
+
+INCLUDE "lib/zx02depack.6502"     ; the kit's depacker macro (ZX02_DEPACKER)
 
 MACRO SETA
     sta t1lo : sta t1hi : sta t3lo : sta t3hi
 ENDMACRO
+\ Y = b + 128; a * b -> A (hi), plo (lo)
 MACRO MULY
     lda (t1lo), y : sta plo
     lda (t1hi), y : sta phi
@@ -72,13 +109,6 @@ MACRO EMITA
 .ok sta R1D
 }
 ENDMACRO
-MACRO EMIT v
-{
-.w  bit R1S : bvs ok
-    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
-.ok lda v : sta R1D
-}
-ENDMACRO
 \ d -= (d >> 5) + (d >> 7) and p with it (x 0.9609 = Push's 0.99 over 4 ticks: tools/model.py),
 \ 16-bit signed: (d >> 5) = SHL3[hi] | SHR5[lo], hi ASR5[hi]; (d >> 7) = SHL1[hi] | SHR7[lo], hi ASR7[hi]
 MACRO DECAY lo, hi, plo_, phi_
@@ -88,7 +118,6 @@ MACRO DECAY lo, hi, plo_, phi_
     sec : lda lo : sbc plo : sta lo : lda hi : sbc phi : sta hi
     sec : lda plo_ : sbc plo : sta plo_ : lda phi_ : sbc phi : sta phi_
 ENDMACRO
-
 \ |d| < 1 px on this axis: 0
 MACRO SNAPAXIS lo, hi
 {
@@ -103,12 +132,9 @@ MACRO SNAPAXIS lo, hi
 }
 ENDMACRO
 
-\ ---- origins due this frame (i = phase, phase + 8, ..; or all): (r, theta0 + ang) -> o; FORCE ----
-MACRO REFRESH base, n, step
-{
-    ldx phase
-.loop
-    \ the origin: theta = theta0 + ang; idx = theta >> 6 (1024 a turn); r cos, r sin
+\ particle X's origin: theta = theta0 + ang (idx = theta >> 6, 1024 a turn); r' = RS[r] (the scale);
+\ r' cos, r' sin -> OX/OY (s10.6)
+MACRO ORIGIN base
     clc
     lda GRID_THL + base, x : adc ang : sta tl
     lda GRID_THH + base, x : adc ang + 1
@@ -118,30 +144,73 @@ MACRO REFRESH base, n, step
     lda SHL2, y : ldy tl : ora SHR6, y : tay
     lda (cosp), y : sta bc
     lda (sinp), y : sta bs
-    lda GRID_R + base, x : SETA
+    ldy GRID_R + base, x : lda RS, y : SETA
     ldy bc : MULY                   ; r x 128 cos -> / 2 = s10.6
     cmp #&80 : ror a : sta OXH + base, x : ror plo : lda plo : sta OXL + base, x
     ldy bs : MULY
     cmp #&80 : ror a : sta OYH + base, x : ror plo : lda plo : sta OYL + base, x
+ENDMACRO
 
+\ ---- origins due this frame: i = phase, phase + 8, ... below lim ----
+MACRO REFRESH base, lim
+{
+    ldx phase
+.loop
+    cpx lim : bcc @+ : jmp done
+.@  ORIGIN base
     lda #1 : sta FORCE + base, x
-    txa : clc : adc #step : tax
-    cpx #n : bcs @+ : jmp loop
-.@
+    txa : clc : adc #8 : tax
+    bcs done
+    jmp loop
+.done
 }
 ENDMACRO
 
-\ ---- one pass over particles base .. base + n - 1 (X indexes 0 .. n-1) ----
-\ The paths (PLAN.md "Measured"): an origin refresh (an eighth a frame) or the ball close (PXH/PYH,
-\ p's hi bytes, in its box) -> full; at home (d = 0) -> its cached bytes; moving, on its frame
-\ ((i + frame) even) -> full, decaying 2 frames' worth; on the other frame -> unchanged.
-\ Full: p = o + d, the push, decay, the colour and the pixel; the address only if those changed.
-\ Then the delta against what this buffer has.
-MACRO PASS base, n, bh, bl, bp
+\ ---- a shape event: every particle's new origin, and its displacement by the start kind:
+\ 0 keep (d += o_old - o_new: it stays where it is), 1 reset (d = 0), 2 point (d = P - o_new) ----
+MACRO SHAPEPASS base, lim
+{
+    ldx #0
+.loop
+    cpx lim : bcc @+ : jmp done
+.@  lda OXL + base, x : sta oxl : lda OXH + base, x : sta oxh
+    lda OYL + base, x : sta oyl : lda OYH + base, x : sta oyh
+    ORIGIN base
+    lda skind : bne notkeep
+    lda gridlive : beq reset
+    clc : lda DXL + base, x : adc oxl : sta tmp : lda DXH + base, x : adc oxh : sta tmp2
+    sec : lda tmp : sbc OXL + base, x : sta DXL + base, x : lda tmp2 : sbc OXH + base, x : sta DXH + base, x
+    clc : lda DYL + base, x : adc oyl : sta tmp : lda DYH + base, x : adc oyh : sta tmp2
+    sec : lda tmp : sbc OYL + base, x : sta DYL + base, x : lda tmp2 : sbc OYH + base, x : sta DYH + base, x
+    bra forced
+.notkeep
+    cmp #2 : bne reset
+    sec : lda spx : sbc OXL + base, x : sta DXL + base, x : lda spx + 1 : sbc OXH + base, x : sta DXH + base, x
+    sec : lda spy : sbc OYL + base, x : sta DYL + base, x : lda spy + 1 : sbc OYH + base, x : sta DYH + base, x
+    bra forced
+.reset
+    stz DXL + base, x : stz DXH + base, x : stz DYL + base, x : stz DYH + base, x
+.forced
+    lda #1 : sta FORCE + base, x
+    inx : beq done
+    jmp loop
+.done
+}
+ENDMACRO
+
+\ ---- one pass over particles base .. base + n - 1 (X indexes 0 .. n-1; live below lim) ----
+\ The paths (PLAN.md): an origin refresh (FORCE) or the ball close (PXH/PYH, p's hi bytes, in its
+\ box) -> full; at home (d = 0) -> its cached bytes; moving, on its frame ((i + frame) even) ->
+\ full, decaying 2 frames' worth; on the other frame -> unchanged. Full: p = o + d, the push,
+\ decay, the colour and the pixel; the address only if those changed. Not live (beyond the
+\ total, or the grid off): off. Then the delta against what this buffer has.
+MACRO PASS base, n, lim
 {
     ldx #0
 .particle
-    lda FORCE + base, x : beq @+    ; its origin was just refreshed
+    cpx lim : bcc @+ : jmp off      ; not live: off
+.@  lda alloff : beq @+ : jmp off
+.@  lda FORCE + base, x : beq @+    ; its origin was just refreshed
     stz FORCE + base, x : jmp full
 .@
     \ the ball close? p's hi bytes in the frame's box
@@ -177,6 +246,8 @@ MACRO PASS base, n, bh, bl, bp
     jsr push                        ; (out of line: changes d)
     clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
     clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
+    lda dxl : sta DXL + base, x : lda dxh : sta DXH + base, x    ; (pushed: kept even if not decayed)
+    lda dyl : sta DYL + base, x : lda dyh : sta DYH + base, x
 .far
     \ at home (a refresh): no decay, level 0
     lda dxl : ora dxh : ora dyl : ora dyh : bne @+
@@ -245,24 +316,23 @@ MACRO PASS base, n, bh, bl, bp
 .delta
     lda DIRTY + base, x : bne @+ : jmp next    ; both buffers have it
 .@  dec DIRTY + base, x
-    \ what this buffer has for it (bh/bl/bp) vs now (OUTH/L/P): unchanged costs the host nothing;
-    \ else erase the old (pattern + &80) and draw the new
-    lda OUTH + base, x : cmp bh + base, x : bne changed
+    txa : tay                       ; (the buffer's arrays through bhp, blp, bpp: (zp), Y)
+    lda OUTH + base, x : cmp (bhp), y : bne changed
     cmp #&ff : bne @+ : jmp next
-.@  lda OUTL + base, x : cmp bl + base, x : bne changed
-    lda OUTP + base, x : cmp bp + base, x : bne changed
+.@  lda OUTL + base, x : cmp (blp), y : bne changed
+    lda OUTP + base, x : cmp (bpp), y : bne changed
     jmp next
 .changed
-    lda bh + base, x : cmp #&ff : beq drawnew
-    EMITX bh + base
-    EMITX bl + base
-    lda bp + base, x : ora #&80 : EMITA
+    lda (bhp), y : cmp #&ff : beq drawnew
+    EMITA
+    lda (blp), y : EMITA
+    lda (bpp), y : ora #&80 : EMITA
 .drawnew
-    lda OUTH + base, x : sta bh + base, x
+    lda OUTH + base, x : sta (bhp), y
     cmp #&ff : bne @+ : jmp next
 .@
-    lda OUTL + base, x : sta bl + base, x
-    lda OUTP + base, x : sta bp + base, x
+    lda OUTL + base, x : sta (blp), y
+    lda OUTP + base, x : sta (bpp), y
     EMITX OUTH + base
     EMITX OUTL + base
     EMITX OUTP + base
@@ -274,6 +344,179 @@ MACRO PASS base, n, bh, bl, bp
 }
 ENDMACRO
 
+\ ---- the free particles (Push's particle_dave), base .. base + n - 1, the pool's below lim ----
+\ Per frame (Push's two ticks): v += 2 F, v -= v / 256 (drag 1/512 a tick), o += 2 v; the push and
+\ decay as the grid's (d, about the moving o); p = o + d; destroyed past the screen's edge in the
+\ direction it moves (Push's bounds); the colour from |d|; then the grid's pixel and delta.
+MACRO FPASS base, n, lim
+{
+    ldx #0
+.particle
+    cpx lim : bcc @+ : jmp off
+.@  lda alloff : beq @+ : jmp off
+.@  lda ALIVE + base, x : bne @+ : jmp off
+.@
+    \ v += 2F; v -= v >> 8
+    clc : lda VXL + base, x : adc fx2 : sta vxl : lda VXH + base, x : adc fx2 + 1 : sta vxh
+    sec : lda vxl : sbc vxh : sta vxl : ldy vxh : lda vxh : sbc EXT, y : sta vxh
+    clc : lda VYL + base, x : adc fy2 : sta vyl : lda VYH + base, x : adc fy2 + 1 : sta vyh
+    sec : lda vyl : sbc vyh : sta vyl : ldy vyh : lda vyh : sbc EXT, y : sta vyh
+    lda vxl : sta VXL + base, x : lda vxh : sta VXH + base, x
+    lda vyl : sta VYL + base, x : lda vyh : sta VYH + base, x
+    \ o += v >> 5 (2 ticks of v / 64: v is 1/4096 px, o 1/64)
+    ldy vxh : lda SHL3, y : ldy vxl : ora SHR5, y : clc : adc OXL + base, x : sta OXL + base, x
+    ldy vxh : lda ASR5, y : adc OXH + base, x : sta OXH + base, x
+    ldy vyh : lda SHL3, y : ldy vyl : ora SHR5, y : clc : adc OYL + base, x : sta OYL + base, x
+    ldy vyh : lda ASR5, y : adc OYH + base, x : sta OYH + base, x
+    \ p = o + d; the push
+    lda DXL + base, x : sta dxl : lda DXH + base, x : sta dxh
+    lda DYL + base, x : sta dyl : lda DYH + base, x : sta dyh
+    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
+    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
+    lda pxh : sec : sbc bx0 : cmp bxw : bcs far
+    lda pyh : sec : sbc by0 : cmp byw : bcs far
+    sec : lda bxl : sbc pxl : sta exl : lda bxh : sbc pxh : sta exh
+    sec : lda byl : sbc pyl : sta eyl : lda byh : sbc pyh : sta eyh
+    jsr push
+    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
+    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
+.far
+    lda dxl : ora dxh : ora dyl : ora dyh : bne @+ : jmp bounds
+.@  txa : eor frame : lsr a : bcc @+ : jmp stored
+.@  DECAY dxl, dxh, pxl, pxh
+    DECAY dyl, dyh, pyl, pyh
+    SNAPAXIS dxl, dxh
+    SNAPAXIS dyl, dyh
+.stored
+    lda dxl : sta DXL + base, x : lda dxh : sta DXH + base, x
+    lda dyl : sta DYL + base, x : lda dyh : sta DYH + base, x
+.bounds
+    \ destroyed past an edge it moves towards (Push: +-160, +-128 px)
+    lda vxh : bmi left
+    lda pxh : bmi bx : cmp #HI(160 * 64) : bcc bx : jmp dead
+.left
+    lda pxh : bpl bx : cmp #HI((-160 * 64) AND &FFFF) : bcs bx : jmp dead
+.bx lda vyh : bmi down
+    lda pyh : bmi colour : cmp #HI(128 * 64) : bcc colour : jmp dead
+.down
+    lda pyh : bpl colour : cmp #HI((-128 * 64) AND &FFFF) : bcs colour
+.dead
+    stz ALIVE + base, x
+    jmp off
+.colour
+    lda dxh : bpl @+ : eor #&ff
+.@  cmp #8 : bcc @+ : lda #7
+.@  asl a : asl a : asl a : sta lvl
+    lda dyh : bpl @+ : eor #&ff
+.@  cmp #8 : bcc @+ : lda #7
+.@  ora lvl : tay : lda LEVEL, y : sta lvl
+    \ the pixel and the delta, as the grid's
+    clc : lda pxl : adc #LO(CX) : sta pxl : lda pxh : adc #HI(CX)
+    cmp #80 : bcc @+ : jmp off
+.@  sta colb
+    cmp #79 : bne @+
+    lda pxl : cmp #&c0 : bcc @+ : jmp off
+.@  sec : lda #LO(CY) : sbc pyl : sta pyl : lda #HI(CY) : sbc pyh
+    cmp #64 : bcc @+ : jmp off
+.@  tay : lda SHL2, y : ldy pyl : ora SHR6, y
+    cmp #255 : bne @+ : jmp off
+.@  sta yb
+    ldy pxl : lda SHR6, y : ora lvl : sta xf
+    lda OUTH + base, x : cmp #&ff : beq addr
+    lda colb : cmp LCOL + base, x : bne addr
+    lda yb : cmp LY + base, x : bne addr
+    lda xf : cmp OUTP + base, x : beq delta
+.addr
+    lda #2 : sta DIRTY + base, x
+    lda colb : sta LCOL + base, x : lda yb : sta LY + base, x
+    lda xf : sta OUTP + base, x
+    ldy yb : clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
+    ldy yb : lda PROWH, y : ldy colb : adc PCOLH, y : sta OUTH + base, x
+    bra delta
+.off
+    lda OUTH + base, x : cmp #&ff : beq @+
+    lda #2 : sta DIRTY + base, x
+.@  lda #&ff : sta OUTH + base, x
+.delta
+    lda DIRTY + base, x : bne @+ : jmp next
+.@  dec DIRTY + base, x
+    txa : tay                       ; (the buffer's arrays through bhp, blp, bpp: (zp), Y)
+    lda OUTH + base, x : cmp (bhp), y : bne changed
+    cmp #&ff : bne @+ : jmp next
+.@  lda OUTL + base, x : cmp (blp), y : bne changed
+    lda OUTP + base, x : cmp (bpp), y : bne changed
+    jmp next
+.changed
+    lda (bhp), y : cmp #&ff : beq drawnew
+    EMITA
+    lda (blp), y : EMITA
+    lda (bpp), y : ora #&80 : EMITA
+.drawnew
+    lda OUTH + base, x : sta (bhp), y
+    cmp #&ff : bne @+ : jmp next
+.@  lda OUTL + base, x : sta (blp), y
+    lda OUTP + base, x : sta (bpp), y
+    EMITX OUTH + base
+    EMITX OUTL + base
+    EMITX OUTP + base
+.next
+    inx
+    cpx #n : beq done
+    jmp particle
+.done
+}
+ENDMACRO
+
+\ the emitter's new particle in slot X of the half at base: o and v by the config, d = 0, alive
+MACRO SPAWNAT base
+{
+    lda #1 : sta ALIVE + base, x
+    stz DXL + base, x : stz DXH + base, x : stz DYL + base, x : stz DYH + base, x
+    lda emitter : cmp #3 : bne @+ : jmp c3
+.@  cmp #4 : bne @+ : jmp c4
+.@
+    \ 6 (the wind tunnel): x = -160 - 32 rnd, y = -128 + 256 rnd (px); v = (0, -0.25 + 0.5 rnd)
+    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : sta tmp   ; 32 rnd px
+    sec : lda #LO((-160 * 64) AND &FFFF) : sbc tmp : sta OXL + base, x : lda #HI((-160 * 64) AND &FFFF) : sbc tmp2 : sta OXH + base, x
+    jsr rnd : sta tmp2 : stz tmp                           ; 256 rnd px = rnd x 64 = (rnd << 8) >> 2
+    lsr tmp2 : ror tmp : lsr tmp2 : ror tmp
+    clc : lda tmp : adc #LO((-128 * 64) AND &FFFF) : sta OYL + base, x : lda tmp2 : adc #HI((-128 * 64) AND &FFFF) : sta OYH + base, x
+    stz VXL + base, x : stz VXH + base, x
+    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2   ; 0.5 rnd x 4096 = rnd x 8
+    sec : sbc #LO(1024) : sta VYL + base, x : lda tmp2 : sbc #HI(1024) : sta VYH + base, x
+    jmp done
+.c4
+    \ 4 (the greets): x = 120 sin(phase), y = -128 - 16 rnd; v = (-0.25 + 0.5 rnd, 0.5 rnd)
+    ldy ephase + 1 : lda SINPG, y : sta sinp + 1
+    lda SHL2, y : ldy ephase : ora SHR6, y : tay : lda (sinp), y : sta bc
+    lda #120 : SETA : ldy bc : MULY
+    cmp #&80 : ror a : sta OXH + base, x : ror plo : lda plo : sta OXL + base, x
+    clc : lda ephase : adc #130 : sta ephase : bcc @+ : inc ephase + 1
+.@  jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : sta tmp   ; 16 rnd px = rnd x 4
+    sec : lda #LO((-128 * 64) AND &FFFF) : sbc tmp : sta OYL + base, x : lda #HI((-128 * 64) AND &FFFF) : sbc tmp2 : sta OYH + base, x
+    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2
+    sec : sbc #LO(1024) : sta VXL + base, x : lda tmp2 : sbc #HI(1024) : sta VXH + base, x
+    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2
+    sta VYL + base, x : lda tmp2 : sta VYH + base, x
+    jmp done
+.c3
+    \ 3 (on the ball): o = the ball; v = 0.3 (sin, cos)(phase), phase += 65536 / (2 pi 5)
+    lda ballx : sta OXL + base, x : lda ballx + 1 : sta OXH + base, x
+    lda bally : sta OYL + base, x : lda bally + 1 : sta OYH + base, x
+    ldy ephase + 1 : lda SINPG, y : sta sinp + 1 : lda COSPG, y : sta cosp + 1
+    lda SHL2, y : ldy ephase : ora SHR6, y : tay
+    lda (sinp), y : sta bs : lda (cosp), y : sta bc
+    lda #77 : SETA                  ; 0.3 x 4096 / 128 = 9.6 ~ 77 / 8
+    ldy bs : MULY : jsr asr3        ; the product / 8 -> A (hi), plo (lo)
+    sta VXH + base, x : lda plo : sta VXL + base, x
+    ldy bc : MULY : jsr asr3
+    sta VYH + base, x : lda plo : sta VYL + base, x
+    clc : lda ephase : adc #LO(2086) : sta ephase : lda ephase + 1 : adc #HI(2086) : sta ephase + 1
+.done
+    lda #2 : sta DIRTY + base, x
+}
+ENDMACRO
+
 SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
 \ !BOOT (*RUN: no &FFFF prefix, so it loads and runs here). The OS is still up: MODE 1 and
 \ the palette through it, *LOAD HOST into the host, WRCHV there pointed at HOST, one
@@ -282,6 +525,9 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     ldx #0
 .vdu
     lda vdu_init, x : jsr OSWRCH : inx : cpx #vdu_init_end - vdu_init : bne vdu
+    ldx #LO(cmd_tunea) : ldy #HI(cmd_tunea) : jsr OSCLI    ; the music (src/music.asm), host side
+    ldx #LO(cmd_tuneb) : ldy #HI(cmd_tuneb) : jsr OSCLI
+    ldx #LO(cmd_music) : ldy #HI(cmd_music) : jsr OSCLI
     ldx #LO(cmd_load) : ldy #HI(cmd_load) : jsr OSCLI
     lda #&0e : sta owblk : lda #LO(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
     lda #&0f : sta owblk : lda #HI(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
@@ -301,69 +547,278 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     lda #HI(T3LO) : sta t3lo + 1
     lda #HI(T3HI) : sta t3hi + 1
     stz sinp : stz cosp
+.restart
     ldx #0
 .clr
     stz DXL, x : stz DXH, x : stz DYL, x : stz DYH, x
     stz DXL + 256, x : stz DXH + 256, x : stz DYL + 256, x : stz DYH + 256, x
     lda #&ff : sta B0H, x : sta B0H + 256, x : sta B1H, x : sta B1H + 256, x
-    stz FORCE, x : stz FORCE + 256, x : stz DIRTY, x : stz DIRTY + 256, x
     sta OUTH, x : sta OUTH + 256, x
+    stz FORCE, x : stz FORCE + 256, x : stz DIRTY, x : stz DIRTY + 256, x
+    stz OXL, x : stz OXH, x : stz OYL, x : stz OYH, x
+    stz OXL + 256, x : stz OXH + 256, x : stz OYL + 256, x : stz OYH + 256, x
+    txa : sta RS, x                 ; scale 1
     inx : bne clr
-    stz ang : stz ang + 1 : stz frame : stz frame + 1 : stz bang : stz bang + 1
-    stz stall : stz stall + 1 : stz stall + 2
-    stz phase : lda #1 : sta refall : stz mv : stz mv + 1
+    stz ang : stz ang + 1 : stz angf : stz dA : stz dA + 1 : stz dA + 2
+    stz sc0 : stz sc1 : lda #1 : sta sc2
+    stz frame : stz frame + 1 : stz stall : stz stall + 1 : stz stall + 2 : stz mv : stz mv + 1
+    stz phase : stz rot : stz expn : stz mode : stz total : stz total + 1 : stz lim0 : stz lim1
+    stz gridlive : stz alloff : lda #&ff : sta palsent : sta shape
+    stz live : stz clearing : stz emitter : lda #&ac : sta seed : lda #&e1 : sta seed + 1
+    lda #240 : sta flim0 : lda #FPOOL - 240 : sta flim1
+    stz chunkno : stz fleft : stz collr : stz debt : stz skipping : stz tframe : stz tframe + 1
 
 .frame_loop
-    \ ---- the frame's globals: the angle, the ball on its ellipse ----
-    clc : lda ang : adc #ROT_STEP : sta ang : bcc @+ : inc ang + 1
-.@
-    clc : lda bang : adc #LO(BALL_STEP) : sta bang : lda bang + 1 : adc #HI(BALL_STEP) : sta bang + 1
-    jsr ball_pos
-    lda refall : bne @+ : jmp due
-.@  stz phase : REFRESH 0, 240, 1 : REFRESH 240, GRID_N - 240, 1
-    jmp refreshed
-.due
-    REFRESH 0, 240, 8 : REFRESH 240, GRID_N - 240, 8
-.refreshed
-    lda frame : and #1 : beq @+ : jmp odd
-.@  PASS 0, 240, B0H, B0L, B0P
-    PASS 240, GRID_N - 240, B0H, B0L, B0P
+    \ time: the host sends the fields its last frame took (R1, host to parasite); every 2 fields
+    \ behind, a track frame is read and not drawn, so the choreography keeps time (the music's)
+.drain
+    bit R1S : bpl drained           ; the fields the host reports (any number of its frames)
+    lda R1D : clc : adc debt : sta debt
+    bra drain
+.drained
+    sec : lda debt : sbc #2 : sta debt  ; this frame's two fields (signed: ahead goes negative)
+.skip
+    lda debt : bmi caught : cmp #2 : bcc caught
+    cmp #40 : bcc @+ : lda #40      ; (a cap: never a long burst of skips)
+.@  sec : sbc #2 : sta debt
+    lda #1 : sta skipping
+    jsr track_frame
+    stz skipping
+    bra skip
+.caught
+    jsr track_frame                 ; the globals, the host's commands, a shape event
+    \ the collider's box: hi bytes of collider -/+ R (R * 64 = collr * 16)
+    lda collr : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : sta tmp
+    sec : lda bxl : sbc tmp : lda bxh : sbc tmp2 : sta bx0
+    clc : lda bxl : adc tmp : lda bxh : adc tmp2 : sec : sbc bx0 : inc a : sta bxw
+    sec : lda byl : sbc tmp : lda byh : sbc tmp2 : sta by0
+    clc : lda byl : adc tmp : lda byh : adc tmp2 : sec : sbc by0 : inc a : sta byw
+    \ the engine: the track's (grid or free particles); a change first clears the old one's
+    \ particles from both buffers (two frames of PASS with alloff), then starts the new
+    stz want
+    lda mode : and #MODE_GRID : beq @+ : lda #1 : sta want
+.@  lda mode : and #MODE_FREE : beq @+ : lda #2 : sta want
+.@  lda want : cmp live : beq same
+    lda live : beq estart
+    lda clearing : bne clear
+    lda #2 : sta clearing
+.clear
+    dec clearing : bne @+
+    stz live                        ; cleared: the new one starts next frame
+.@  lda #1 : sta alloff
+    jmp grid                        ; (the off path only touches the delta arrays: any engine's)
+.estart
+    lda want : sta live
+    cmp #2 : bne same
+    jsr free_init
+.same
+    stz alloff
+    lda live : bne @+ : jmp passed
+.@  cmp #2 : bne grid : jmp free
+.grid
+    REFRESH 0, lim0
+    REFRESH 240, lim1
+    jsr bufptrs0
+    PASS 0, 240, lim0
+    jsr bufptrs1
+    PASS 240, MAXN - 240, lim1
     jmp passed
-.odd
-    PASS 0, 240, B1H, B1L, B1P
-    PASS 240, GRID_N - 240, B1H, B1L, B1P
+.free
+    jsr emit
+    jsr bufptrs0
+    FPASS 0, 240, flim0
+    jsr bufptrs1
+    FPASS 240, MAXN - 240, flim1
 .passed
-    stz refall
     lda phase : inc a : and #7 : sta phase
-    lda #&ff : jsr send             ; end of frame
+    lda #CMD_END : jsr send         ; end of frame
     inc frame : bne @+ : inc frame + 1
 .@
     jmp frame_loop
 
-\ the ball: bx = RX cos(bang), by = RY sin(bang), s10.6 (product of px x 128 sin, / 2)
-.ball_pos
+\ ---- the track: one frame ----
+.track_frame
 {
-    lda bang + 1 : tay
-    lda SINPG, y : sta sinp + 1
-    lda COSPG, y : sta cosp + 1
-    lda SHL2, y : ldy bang : ora SHR6, y : tay
-    lda (cosp), y : sta bc
-    lda (sinp), y : sta bs
-    lda #BALL_RX : SETA
-    ldy bc : MULY
-    cmp #&80 : ror a : sta bxh : ror plo : lda plo : sta bxl
-    lda #BALL_RY : SETA
-    ldy bs : MULY
-    cmp #&80 : ror a : sta byh : ror plo : lda plo : sta byl
-    \ the box: hi bytes of ball - R .. ball + R
-    sec : lda bxl : sbc #LO(R_PUSH * 64) : lda bxh : sbc #HI(R_PUSH * 64) : sta bx0
-    clc : lda bxl : adc #LO(R_PUSH * 64) : lda bxh : adc #HI(R_PUSH * 64) : sec : sbc bx0 : inc a : sta bxw
-    sec : lda byl : sbc #LO(R_PUSH * 64) : lda byh : sbc #HI(R_PUSH * 64) : sta by0
-    clc : lda byl : adc #LO(R_PUSH * 64) : lda byh : adc #HI(R_PUSH * 64) : sec : sbc by0 : inc a : sta byw
+    lda fleft : bne parse
+    lda chunkno : cmp #TRACK_NCHUNKS : bcc unpack
+    jmp restart_all                 ; the end: from the top
+.unpack
+    asl a : tax
+    lda track_chunks, x : sta zxsrc : lda track_chunks + 1, x : sta zxsrc + 1
+    lda #LO(TRKBUF) : sta zxdst : sta tp : lda #HI(TRKBUF) : sta zxdst + 1 : sta tp + 1
+    jsr zx_unpack
+    inc chunkno
+    lda #TRACK_CHUNK AND 255 : sta fleft    ; (256: 0, counted down through the wrap)
+.parse
+    inc tframe : bne @+ : inc tframe + 1
+.@  dec fleft
+    jsr tbyte : sta flags
+    lda flags : and #F_BALL : beq @+
+    jsr tbyte : jsr delta4 : clc : adc ballx : sta ballx : txa : adc ballx + 1 : sta ballx + 1
+    jsr tbyte : jsr delta4 : clc : adc bally : sta bally : txa : adc bally + 1 : sta bally + 1
+.@  lda flags : and #F_BALLABS : beq @+
+    jsr tbyte : sta ballx : jsr tbyte : sta ballx + 1 : jsr tbyte : sta bally : jsr tbyte : sta bally + 1
+.@  lda flags : and #F_COLL : beq @+
+    jsr tbyte : jsr delta4 : clc : adc bxl : sta bxl : txa : adc bxh : sta bxh
+    jsr tbyte : jsr delta4 : clc : adc byl : sta byl : txa : adc byh : sta byh
+.@  lda flags : and #F_COLLABS : beq @+
+    jsr tbyte : sta bxl : jsr tbyte : sta bxh : jsr tbyte : sta byl : jsr tbyte : sta byh
+.@  lda flags : and #F_RADII : beq @+
+    jsr tbyte : sta ballr
+    jsr tbyte : cmp collr : sta collr : beq @+
+    jsr build_cr
+.@  lda flags : and #F_MINSKY : beq @+
+    jsr tbyte : sta rot : jsr tbyte : sta expn
+    lda rot : clc : adc #16 : and #31 : tax
+    lda ROTL, x : sta dA : lda ROTM, x : sta dA + 1 : lda ROTH, x : sta dA + 2
+.@  lda flags : and #F_STATE : beq @+
+    jsr tbyte : sta mode : jsr tbyte : sta pal
+    jsr tbyte : jsr tbyte                   ; text, its y (step 4)
+    jsr tbyte : sta emitter
+    \ the force (px / tick x 4096) x 2: two ticks a frame
+    jsr tbyte : sta fx2 : jsr tbyte : sta fx2 + 1 : asl fx2 : rol fx2 + 1
+    jsr tbyte : sta fy2 : jsr tbyte : sta fy2 + 1 : asl fy2 : rol fy2 + 1
+    jsr tbyte : sta total : jsr tbyte : sta total + 1
+    \ lim0 = min(total, 240), lim1 = min(total - 240, 250), 0 below
+    lda total + 1 : bne big
+    lda total : cmp #240 : bcc small
+.big
+    lda #240 : sta lim0
+    sec : lda total : sbc #240 : sta tmp : lda total + 1 : sbc #0 : bne cap
+    lda tmp : cmp #MAXN - 240 : bcc set1
+.cap
+    lda #MAXN - 240
+.set1
+    sta lim1 : bra @+
+.small
+    sta lim0 : stz lim1
+.@  lda flags : and #F_SHAPE : beq @+
+    jsr tbyte : sta shape : jsr tbyte : sta skind
+    jsr tbyte : sta spx : jsr tbyte : sta spx + 1 : jsr tbyte : sta spy : jsr tbyte : sta spy + 1
+.@
+    \ the global angle (Push's two ticks) and scale
+    clc : lda angf : adc dA : sta angf : lda ang : adc dA + 1 : sta ang : lda ang + 1 : adc dA + 2 : sta ang + 1
+    lda expn : beq scaled
+    jsr scale_step
+    lda frame : and #3 : bne scaled
+    jsr build_rs
+.scaled
+    \ a shape event: its origins (ZX02 straight into GRID_R/THL/THH), then every particle's
+    lda shape : cmp #&ff : bne @+ : jmp shaped
+.@  lda shape
+    asl a : tax
+    lda track_shapes, x : sta zxsrc : lda track_shapes + 1, x : sta zxsrc + 1
+    lda #LO(GRID_R) : sta zxdst : lda #HI(GRID_R) : sta zxdst + 1
+    jsr zx_unpack
+    lda #&ff : sta shape
+    SHAPEPASS 0, lim0
+    SHAPEPASS 240, lim1
+    lda #2 : sta gridlive
+.shaped
+    \ the host: the palette when it changes, the ball every frame (not for a skipped frame)
+    lda skipping : beq @+ : rts
+.@  lda pal : cmp palsent : beq @+
+    sta palsent
+    lda #CMD_PAL : jsr send : lda pal : jsr send
+.@  lda #CMD_BALL : jsr send
+    \ x = ballx / 64 + 160, y = 128 - bally / 64 (16-bit), r = (ballr + 4) / 8
+    lda ballx : sta tmp : lda ballx + 1
+    asl tmp : rol a : asl tmp : rol a : sta tmp     ; (ballx << 2) >> 8: px, low byte
+    lda ballx + 1 : cmp #&80 : ror a : cmp #&80 : ror a : cmp #&80 : ror a
+    cmp #&80 : ror a : cmp #&80 : ror a : cmp #&80 : ror a   ; ballx hi >> 6 (signed): the px hi byte
+    sta tmp2
+    clc : lda tmp : adc #160 : jsr send : lda tmp2 : adc #0 : jsr send
+    lda bally : sta tmp : lda bally + 1
+    asl tmp : rol a : asl tmp : rol a : sta tmp
+    lda bally + 1 : cmp #&80 : ror a : cmp #&80 : ror a : cmp #&80 : ror a
+    cmp #&80 : ror a : cmp #&80 : ror a : cmp #&80 : ror a
+    sta tmp2
+    sec : lda #128 : sbc tmp : jsr send : lda #0 : sbc tmp2 : jsr send
+    lda ballr : clc : adc #4 : lsr a : lsr a : lsr a : jsr send
     rts
 }
 
-\ A to R1 (a subroutine for the rare end marker)
+\ this frame's buffer's arrays (B0x or B1x, by the frame's parity) for the pass over 0-239 / 240-
+.bufptrs0
+    lda #0 : bra bufptrs
+.bufptrs1
+    lda #240
+.bufptrs
+    sta bhp : sta blp : sta bpp
+    lda frame : and #1 : bne @+
+    lda #HI(B0H) : sta bhp + 1 : lda #HI(B0L) : sta blp + 1 : lda #HI(B0P) : sta bpp + 1 : rts
+.@  lda #HI(B1H) : sta bhp + 1 : lda #HI(B1L) : sta blp + 1 : lda #HI(B1P) : sta bpp + 1 : rts
+
+\ the next byte of the track stream
+.tbyte
+    lda (tp)
+    inc tp : bne @+ : inc tp + 1
+.@  rts
+
+\ a signed byte delta in 1/16 px -> s10.6: A (lo), X (hi) = A * 4 sign-extended
+.delta4
+{
+    ldx #0 : cmp #&80 : bcc @+ : ldx #&ff
+.@  stx tmp3
+    asl a : rol tmp3 : asl a : rol tmp3
+    ldx tmp3
+    rts
+}
+
+\ the scale, Push's two ticks of x (1 + 2^-k): s += or -= s >> (k - 1)
+.scale_step
+{
+    lda expn : bpl @+ : eor #&ff : inc a
+.@  sec : sbc #1 : tay              ; k - 1 shifts
+    lda sc0 : sta tmp : lda sc1 : sta tmp2 : lda sc2 : sta tmp3
+.sh lsr tmp3 : ror tmp2 : ror tmp
+    dey : bne sh
+    lda expn : bmi down
+    clc : lda sc0 : adc tmp : sta sc0 : lda sc1 : adc tmp2 : sta sc1 : lda sc2 : adc tmp3 : sta sc2
+    rts
+.down
+    sec : lda sc0 : sbc tmp : sta sc0 : lda sc1 : sbc tmp2 : sta sc1 : lda sc2 : sbc tmp3 : sta sc2
+    rts
+}
+
+\ RS[r] = round(r * s), clamped to 255: a running sum, no multiplies
+.build_rs
+{
+    stz tmp : lda #&80 : sta tmp2 : stz tmp3     ; 0.5 (rounding), 8.16 in tmp3.tmp2.tmp
+    ldx #0
+.loop
+    lda tmp3 : sta RS, x            ; the integer part
+    clc : lda tmp : adc sc0 : sta tmp : lda tmp2 : adc sc1 : sta tmp2 : lda tmp3 : adc sc2 : sta tmp3
+    bcs clampall                    ; r x s past 255
+    inx : bne loop
+    rts
+.clampall
+    inx : beq @+
+    lda #255
+.l2 sta RS, x : inx : bne l2
+.@  rts
+}
+
+\ CR[i] (i = the distance in half pixels) = 128 + max(0, 64 maxpush (1 - (i/2) / R)), from
+\ 77.44 (8.8) down by CRSTEP[collr] each step
+.build_cr
+{
+    ldy collr
+    lda #LO(19825) : sta tmp : lda #HI(19825) : sta tmp2   ; 77.44 x 256
+    ldx #0
+.loop
+    lda tmp2 : bmi zero
+    clc : adc #128 : sta CR, x
+    sec : lda tmp : sbc CRSTEPL, y : sta tmp : lda tmp2 : sbc CRSTEPH, y : sta tmp2
+    inx : bne loop
+    rts
+.zero
+    lda #128
+.@  sta CR, x : inx : bne @-
+    rts
+}
+
+\ A to R1
 .send
 {
 .w  bit R1S : bvs ok
@@ -372,37 +827,34 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     rts
 }
 
-\ ---- the quarter-square multiply (spike_tables.py): pointers' lo = a ----
+\ the end of the track: back to the start (the demo loops while it is a WIP)
+.restart_all
+    pla : pla                       ; (out of track_frame)
+    jmp restart
 
-\ Y = b + 128; a * b -> A (hi), plo (lo)
-
-
-
-\ ---- one pass over particles base .. base + n - 1 (X indexes 0 .. n-1) ----
-
-
-
-\ the push: e = ball - p (16-bit), |e| -> px (< 64); d -= sign(e) |e|px c8 (s10.6)
+\ the push: e = collider - p (16-bit), |e| -> px (< 64); d -= sign(e) |e|px c8 (s10.6)
 .push
 {
-    \ |ex| in px: |e| >> 6
     lda exh : sta sx : bpl @+
     sec : lda #0 : sbc exl : sta exl : lda #0 : sbc exh : sta exh
-.@  ldy exh : lda SHL2, y : ldy exl : ora SHR6, y : sta ax
+.@  ldy exh : lda SHL2, y : ldy exl : ora SHR6, y : cmp #64 : bcc @+ : rts
+.@  sta ax
     lda eyh : sta sy : bpl @+
     sec : lda #0 : sbc eyl : sta eyl : lda #0 : sbc eyh : sta eyh
-.@  ldy eyh : lda SHL2, y : ldy eyl : ora SHR6, y : sta ay
-    \ c8 = PUSH[ay][ax]
+.@  ldy eyh : lda SHL2, y : ldy eyl : ora SHR6, y : cmp #64 : bcc @+ : rts
+.@  sta ay
+    \ c8 = CR[DIST[ay][ax]]
     ldy ay
     lda PUSHPG, y : sta plo + 1     ; (plo, phi as a pointer for a moment)
     lda PUSHLO, y : ora ax : tay
     lda #0 : sta plo
-    lda (plo), y : sta bc           ; c8 + 128
+    lda (plo), y : tay : lda CR, y : sta bc   ; c8 + 128
+    cmp #128 : beq out
     \ x: off = ax * c8
     lda ax : SETA
     ldy bc : MULY
     sta phi
-    lda sx : bmi xneg               ; e > 0 (ball to the right): d -= off
+    lda sx : bmi xneg               ; e > 0 (collider to the right): d -= off
     sec : lda dxl : sbc plo : sta dxl : lda dxh : sbc phi : sta dxh : bra ydo
 .xneg
     clc : lda dxl : adc plo : sta dxl : lda dxh : adc phi : sta dxh
@@ -412,29 +864,131 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     sta phi
     lda sy : bmi yneg
     sec : lda dyl : sbc plo : sta dyl : lda dyh : sbc phi : sta dyh
+.out
     rts
 .yneg
     clc : lda dyl : adc plo : sta dyl : lda dyh : adc phi : sta dyh
     rts
 }
 
+\ ---- the free particles: a new scene's pool (all dead), and the emitter ----
+.free_init
+{
+    ldx #0
+.@  stz ALIVE, x : stz ALIVE + 256, x : inx : bne @-
+    stz etimer : stz etimer + 1 : stz cursor : stz cursor + 1
+    \ the emitter's sine phase where Push's was (its iteration count when the config starts, x its step)
+    lda emitter : cmp #4 : bne @+
+    lda #LO(PHASE4) : sta ephase : lda #HI(PHASE4) : sta ephase + 1 : rts
+.@  stz ephase : stz ephase + 1
+    rts
+}
+PHASE4 = (2506 * 130) AND &FFFF     ; config 4 starts at Push's iteration 2506, 65536 / (2 pi 80) a spawn
+
+\ Push's math emitter (sequence-data.asm configs 3, 4, 6): a spawn every RATE ticks, two ticks a frame
+.emit
+{
+    lda emitter : bne @+ : rts
+.@  sec : lda etimer + 1 : sbc #2 : sta etimer + 1       ; 2 ticks (8.8)
+.loop
+    lda etimer + 1 : bmi spawn : ora etimer : beq spawn
+    rts
+.spawn
+    jsr spawn1
+    \ timer += the config's ticks between spawns (8.8): 3: 2.5; 4, 6: 50/120
+    ldx #LO(640) : ldy #HI(640)
+    lda emitter : cmp #3 : beq @+
+    ldx #LO(107) : ldy #HI(107)
+.@  txa : clc : adc etimer : sta etimer : tya : adc etimer + 1 : sta etimer + 1
+    bra loop
+}
+
+\ one particle: a dead slot (the cursor's search over the pool, 0-239 then 240 up), set by the config
+.spawn1
+{
+    lda #0 : sta tmp3               ; slots tried
+.find
+    lda cursor + 1 : bne hi
+    ldx cursor : cpx flim0 : bcs tohi
+    lda ALIVE, x : bne step
+    jsr spawnat0
+    jmp adv
+.hi ldx cursor : cpx flim1 : bcs tolo
+    lda ALIVE + 240, x : bne step
+    jsr spawnat240
+.adv
+    inc cursor
+    rts
+.step
+    inc cursor
+    inc tmp3 : bne find
+    rts                             ; (256 tried: the pool is full)
+.tohi
+    lda #1 : sta cursor + 1 : stz cursor : bra find
+.tolo
+    stz cursor + 1 : stz cursor
+    inc tmp3 : bne find
+    rts
+}
+
+.spawnat0
+    SPAWNAT 0
+    rts
+.spawnat240
+    SPAWNAT 240
+    rts
+
+\ A (hi), plo (lo): signed 16-bit >> 3
+.asr3
+{
+    ldy #3
+.@  cmp #&80 : ror a : ror plo : dey : bne @-
+    rts
+}
+
+\ a 16-bit random number: a Galois LFSR (taps &B400), the new low byte in A
+.rnd
+{
+    lsr seed + 1 : ror seed : bcc @+
+    lda seed + 1 : eor #&b4 : sta seed + 1
+.@  lda seed
+    rts
+}
+
+.zx_unpack
+    ZX02_DEPACKER
+
 .vdu_init
     EQUB 22, 1                            ; MODE 1
     EQUB 23, 1, 0, 0, 0, 0, 0, 0, 0, 0    ; no cursor
-    EQUB 19, 1, 2, 0, 0, 0                ; green, cyan, white: Push's green-white ramp, 3 steps
-    EQUB 19, 2, 6, 0, 0, 0
-    EQUB 19, 3, 7, 0, 0, 0
+    EQUB 19, 1, 0, 0, 0, 0                ; black until the track's first palette
+    EQUB 19, 2, 0, 0, 0, 0
+    EQUB 19, 3, 0, 0, 0, 0
 .vdu_init_end
 .cmd_load
     EQUS "LOAD HOST FFFF0E00", 13
+.cmd_tunea
+    EQUS "SRLOAD TUNEA 8000 4", 13
+.cmd_tuneb
+    EQUS "LOAD TUNEB FFFF2C00", 13
+.cmd_music
+    EQUS "LOAD MUSIC FFFF2000", 13
 .owblk                              ; OSWORD 6: write a byte of host memory (addr, byte)
     EQUB &0e, &02, &ff, &ff, 0
 .oswpoke
     lda #6 : ldx #LO(owblk) : ldy #HI(owblk) : jmp OSWORD
 
-\ ---- the tables and the particle state ----
+\ ---- the tables, the track and the particle state ----
 ALIGN 256
 INCLUDE "../build/tables_para.6502"
+INCLUDE "../build/track_para.6502"
+ALIGN 256
+.GRID_R SKIP 512                    ; the shape (a ZX02 shape unpacks over these three)
+.GRID_THL SKIP 512
+.GRID_THH SKIP 512
+.RS SKIP 256                        ; r -> r x scale
+.CR SKIP 256                        ; half-pixel distance -> the push factor (+128)
+.TRKBUF SKIP TRACK_CHUNK_MAX + 16   ; the track chunk being played
 ALIGN 256
 .DXL SKIP 512
 .DXH SKIP 512
@@ -459,7 +1013,13 @@ ALIGN 256
 .B1H SKIP 512
 .B1L SKIP 512
 .B1P SKIP 512
+.VXL SKIP 512                       ; the free particles' velocities (1/4096 px a tick)
+.VXH SKIP 512
+.VYL SKIP 512
+.VYH SKIP 512
+.ALIVE SKIP 512
 .end
 ENDSECTION
 
+ASSERT end <= &F800
 PRINT "PARA &", ~start, "-&", ~end, " (", end - start, " bytes)"
