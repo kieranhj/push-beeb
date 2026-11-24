@@ -9,7 +9,12 @@ particles, the host (2 MHz) draws them in MODE 1 and plays the music. 25 Hz, sto
 
 ## Rules
 
+- **The four rules** (beeb-port-kit PORTING.md 1): the original is the specification; deviations
+  are agreed before they are built and written down after; no hardware abstraction layer, one
+  layer at a time, visible in the emulator before the next; measure, do not recall.
 - Decisions are KC's; write them in PLAN.md after.
+- Kit: `D:eeb\mineeeb-port-kit` (skills copied into `.claude/skills`); Tube prior art: Rose
+  `D:rchie\mine\Rosebc\docs	ube.md` (and its build/*-tube), `D:eeb\mine	ube-demo`.
 - **Measure, do not recall**: jsbeeb main (`D:/beeb/third-party/jsbeeb-latest/src`), a Master
   with the Tube65C102 (4 MHz). Hand cycle counts are estimates until measured.
 - The choreography is Push's own: derive it from its source, don't invent it.
@@ -28,10 +33,15 @@ jsbeeb via `JSBEEB_SRC=D:/beeb/third-party/jsbeeb-latest/src`; a Master fits the
 ## Measured (jsbeeb main 2.22.1+c97b2c7)
 
 - The spike: 480 grid particles at 24.4 fps free-running, 22.3 locked (PLAN.md step 1 table).
-- The Tube host's &0406 action 4 (execute) never returns: host.6502 does its steps itself.
+- Boot (Toob / Rose recipe): !BOOT is the co-processor's program; it *LOADs HOST to FFFF0E00,
+  points the host's WRCHV at it (OSWORD 6) and sends one character; the host clears the Tube's
+  interrupt enables (&0F to &FEE0), drains, says &A5 on R4 first, the co-processor acks. (The
+  Tube host's &0406 action 4 never returns - it drops into its idle loop.)
 
 ## Traps
 
+- The co-processor must not write R4 before the host's hello: the host OS takes it as a
+  system-control byte and the boot wedges (Rose).
 - Baron: branches go out of range easily in the long PASS macro - use `bcc @+ : jmp x`.
 
 - Push's coordinates: origin at the screen centre, y up; 320x256; particles are 2x2 blocks.

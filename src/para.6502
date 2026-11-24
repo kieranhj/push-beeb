@@ -13,6 +13,8 @@
 \ *	Positions s10.6 (1/64 px), y up, origin mid-screen.
 \ ******************************************************************
 
+OSWRCH = &FFEE : OSWORD = &FFF1 : OSCLI = &FFF7
+HOST_ENTRY = &0E00          ; host.6502's host_entry
 R1S = &FEF8                 ; parasite side: R1 status (bit 6 = not full)
 R1D = &FEF9
 
@@ -270,11 +272,28 @@ MACRO PASS base, n, bh, bl, bp
 }
 ENDMACRO
 
-SECTION Para, org = &0800, cmos = 1, filename = "PARA"
+SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
+\ !BOOT (*RUN: no &FFFF prefix, so it loads and runs here). The OS is still up: MODE 1 and
+\ the palette through it, *LOAD HOST into the host, WRCHV there pointed at HOST, one
+\ character to enter it; then bare metal both sides after the &A5 handshake on R4.
 .start
-    sei                             ; the host never talks to us: no Tube client interrupts
+    ldx #0
+.vdu
+    lda vdu_init, x : jsr OSWRCH : inx : cpx #vdu_init_end - vdu_init : bne vdu
+    ldx #LO(cmd_load) : ldy #HI(cmd_load) : jsr OSCLI
+    lda #&0e : sta owblk : lda #LO(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
+    lda #&0f : sta owblk : lda #HI(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
+    lda #0 : jsr OSWRCH             ; the host enters HOST and never comes back
+    sei                             ; ours now
     cld
     ldx #&ff : txs
+    \ drain our read ports; the host says hello first (an R4 write before it has silenced
+    \ the Tube would reach the host OS as a system-control byte: Rose bbc/docs/tube.md)
+.@  bit &fef8 : bpl @+ : lda &fef9 : bra @-
+.@  bit &fefc : bpl @+ : lda &fefd : bra @-
+.@  bit &fefe : bpl @- : lda &feff : cmp #&a5 : bne @-
+.@  bit &fefe : bvc @-
+    lda #&a5 : sta &feff            ; ack
     lda #HI(T1LO) : sta t1lo + 1
     lda #HI(T1HI) : sta t1hi + 1
     lda #HI(T3LO) : sta t3lo + 1
@@ -396,6 +415,20 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
     clc : lda dyl : adc plo : sta dyl : lda dyh : adc phi : sta dyh
     rts
 }
+
+.vdu_init
+    EQUB 22, 1                            ; MODE 1
+    EQUB 23, 1, 0, 0, 0, 0, 0, 0, 0, 0    ; no cursor
+    EQUB 19, 1, 2, 0, 0, 0                ; green, cyan, white: Push's green-white ramp, 3 steps
+    EQUB 19, 2, 6, 0, 0, 0
+    EQUB 19, 3, 7, 0, 0, 0
+.vdu_init_end
+.cmd_load
+    EQUS "LOAD HOST FFFF0E00", 13
+.owblk                              ; OSWORD 6: write a byte of host memory (addr, byte)
+    EQUB &0e, &02, &ff, &ff, 0
+.oswpoke
+    lda #6 : ldx #LO(owblk) : ldy #HI(owblk) : jmp OSWORD
 
 \ ---- the tables and the particle state ----
 ALIGN 256

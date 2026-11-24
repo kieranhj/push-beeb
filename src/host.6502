@@ -1,9 +1,8 @@
 \ ******************************************************************
 \ *	push-beeb spike (PLAN.md step 1): the host (Master, 2 MHz)
 \ *
-\ *	!BOOT is this: MODE 1, the palette, *LOAD PARA (into the co-
-\ *	processor), start it there (the Tube host's &0406, action 4), then
-\ *	do what it streams in R1 to the back buffer (main or shadow
+\ *	HOST: loaded and entered by the co-processor (!BOOT, para.6502):
+\ *	then do what it streams in R1 to the back buffer (main or shadow
 \ *	&3000-&7FFF): address hi (bit 7: line 2 is in the next character
 \ *	row), lo, pattern (bit 7: erase, by the particle's own pixel mask, so
 \ *	neighbours survive); &FF ends a frame; then flip at VSync. The co-
@@ -12,11 +11,9 @@
 \ ******************************************************************
 
 OSWRCH = &FFEE : OSBYTE = &FFF4 : OSCLI = &FFF7
-TUBE   = &0406               ; the Tube host's claim / transfer entry
 R1S    = &FEE0               ; host side: R1 status (bit 7 = data available)
 R1D    = &FEE1
 ACCCON = &FE34               ; bit 0 D (display shadow), bit 2 X (CPU sees shadow)
-TUBE_ID = &3F
 
 a1 = &70 : a2 = &72
 buf = &7C                    ; the buffer being drawn: 0 main, 1 shadow
@@ -38,13 +35,25 @@ MACRO VDU b
     lda #b : jsr OSWRCH
 ENDMACRO
 
-SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filename = "!BOOT"
+SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filename = "HOST"
+\ Entered from the Tube host's OSWRCH: the co-processor pointed WRCHV here and sent one
+\ character (the Toob / Rose recipe). The OS call is abandoned: our stack, no Tube
+\ interrupts, drain the registers, say hello (&A5 on R4), wait for the ack.
 .start
-    VDU 22 : VDU 1
-    ldx #0
-.vdu
-    lda vdu_init, x : jsr OSWRCH : inx : cpx #vdu_init_end - vdu_init : bne vdu
-    \ clear the shadow screen (MODE 1 cleared main)
+.host_entry
+    sei
+    ldx #&ff : txs
+    lda #&0f : sta R1S              ; clear Q, I, J, M: no Tube IRQs or NMIs either side
+.@  bit R1S : bpl @+ : lda R1D : bra @-
+.@  bit &fee2 : bpl @+ : lda &fee3 : bra @-
+.@  bit &fee4 : bpl @+ : lda &fee5 : bra @-
+.@  bit &fee6 : bpl @+ : lda &fee7 : bra @-
+.@  bit &fee6 : bvc @-
+    lda #&a5 : sta &fee7            ; hello
+.@  bit &fee6 : bpl @-
+    lda &fee7 : cmp #&a5 : bne @-   ; the co-processor's ack
+
+    \ clear the shadow screen (the co-processor's MODE 1 cleared main)
     lda ACCCON : ora #4 : sta ACCCON
     lda #&30 : sta a1 + 1 : lda #0 : sta a1 : tay
 .cls
@@ -53,36 +62,11 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda ACCCON : and #&fe : sta ACCCON  ; display main, draw shadow
     lda #1 : sta buf
     stz frames : stz frames + 1 : stz hstall : stz hstall + 1 : stz hstall + 2
-    \ count fields: the VSync event (4)
-    sei
+    \ count fields: the VSync event (4), through the MOS's interrupt handler
     lda #LO(vsync_event) : sta EVNTV : lda #HI(vsync_event) : sta EVNTV + 1
-    cli
     lda #14 : ldx #4 : jsr OSBYTE   ; enable event 4
     stz vcount : stz lastflip
-    \ the co-processor's program, then start it
-    ldx #LO(cmd_load) : ldy #HI(cmd_load) : jsr OSCLI
-.claim
-    lda #&c0 + TUBE_ID : jsr TUBE : bcc claim
-    \ Execute in the co-processor - the Tube host's own action 4 (&0433 on, MOS 3.20), but
-    \ ending in our loop rather than its idle loop at &0032 (it never returns):
-    \ R4 <- 4, the claim ID, the address high byte first; the flags for action 4; the sync
-    \ byte; release; R2 <- &80 (the co-processor then jumps to the address)
-    php : sei
-    lda #4 : jsr r4_send
-    lda &15 : jsr r4_send           ; the claimant's ID (the Tube host keeps it at &15)
-    ldy #3
-.addr
-    lda para_exec, y : jsr r4_send : dey : bpl addr
-    ldy #&18 : sty R1S              ; clear V and M
-    lda &0518 + 4 : sta R1S         ; action 4's flags (the Tube host's table)
-    lsr a : lsr a : bcc @+
-    bit &fee5 : bit &fee5
-.@  jsr r4_send                     ; the sync byte
-.@  bit &fee6 : bvc @-
-    jsr &0414                       ; release the claim (leaves A = &80)
-.@  bit &fee2 : bvc @-
-    sta &fee3                       ; R2 <- &80: go
-    plp
+    cli
 
 .frame
     \ ---- the stream: draw, or erase (pattern bit 7) with the particle's own pixel mask ----
@@ -146,24 +130,6 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     cmp #4 : bne @+
     inc vcount
 .@  rts
-
-.r4_send
-{
-.w  bit &fee6 : bvc w
-    sta &fee7
-    rts
-}
-
-.vdu_init
-    EQUB 23, 1, 0, 0, 0, 0, 0, 0, 0, 0    ; no cursor
-    EQUB 19, 1, 2, 0, 0, 0                ; green, cyan, white: Push's green-white ramp, 3 steps
-    EQUB 19, 2, 6, 0, 0, 0
-    EQUB 19, 3, 7, 0, 0, 0
-.vdu_init_end
-.cmd_load
-    EQUS "LOAD PARA", 13
-.para_exec
-    EQUD &00000800
 
 ALIGN 256
 INCLUDE "../build/tables_host.6502"

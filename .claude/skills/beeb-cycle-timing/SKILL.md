@@ -1,0 +1,123 @@
+---
+name: beeb-cycle-timing
+description: Measure exactly how many 2 MHz cycles a 6502 routine or interrupt handler takes in the running BBC Micro port, using a pair of jsbeeb MCP breakpoints and the elapsed cycle counter, with nothing added to the build. Use when the user asks how long something takes, whether an optimisation helped, or whether a phase fits its raster window.
+---
+
+# Breakpoint-pair cycle timing
+
+How long a routine takes, exactly, with the build untouched: an execute breakpoint at the entry
+and one at the return site, and the difference of two `elapsed_cycles` readings. Emulation is
+deterministic, so one sample is exact for that state.
+
+**Clock:** the MCP counts **2 MHz** CPU cycles. VIA timers count at 1 MHz (half that), a scanline is 128 cycles, a 50 Hz field is **39,936** with interlace off (the MOS default frame is 40,000)
+**Read this:** `elapsed_cycles` from `read_registers` - correct on every version
+**On jsbeeb-mcp >= 3.4.0:** `cycles_run` is the cycles actually run, and a breakpoint stop reports the registers with `elapsed_cycles`, so the second call goes away
+**Never read this:** `cycles_run` on jsbeeb-mcp <= 3.3.0 - when a breakpoint fires it reports the number *requested*, not run (jsbeeb-mcp#25, fixed in 3.4.0)
+**I/O costs (phX, 2026-11):** a back-to-back `sta &FE01` (CRTC) is **6 cycles**, each write landing on a 1 MHz slot - an even C0 in a 2 MHz mode - so moving the code one cycle moves no write (jsbeeb, 200 of 200 lines); a back-to-back `sta &FE21` (palette) is **4 cycles**, a 2 MHz access, not stretched - **measured on a real Master** (hardware-test disc, test 6) as well as jsbeeb
+
+## Steps
+
+1. **Take the addresses from the build, never from memory.** Main-RAM addresses move on every
+   build, and a zero-page address allocated by Baron moves on its own. Under Baron the source is
+   the symbol dump, `build/<NAME>.symbols.json` (`--symbols`); `tools/listing.py` reads it, and
+   reads the `-v` listing (`build/<NAME>.lst`) the same way if that is all the build kept:
+
+   ```bash
+   python tools/listing.py symbols build/<NAME>.symbols.json spr_draw_all
+   ```
+
+   For a BeebASM project, the symbol dump does the same job:
+
+   ```bash
+   ./bin/beebasm.exe -i src/main.asm -do build/symbols.ssd -D RELEASE=0 <other -D flags> -d | tr ',' '\n' | grep "'spr_draw_all'"
+   ```
+
+   You want the `JSR` site (or handler entry) and the instruction after it (the return site).
+   For code in a sideways bank, the address is only meaningful while that bank is paged in.
+
+2. **Snapshot the state once you are in it.** `save_state` returns an ID; `restore_state` puts
+   the machine back exactly - memory, registers and `elapsed_cycles` - so every later
+   measurement starts from the same instant instead of being re-reached. Release any key you
+   were holding after the restore: the keyboard is NOT in the snapshot (measured 2026-09-07).
+   Reaching the state the first time still wants the rule below.
+
+3. **Get the game into a repeatable state by poking, not by holding keys.** An injected
+   keypress lands a pass earlier or later once code speed changes, and two runs then diverge for
+   reasons unrelated to the change. Paradroid poked a speed (`dbgSpdX`) rather than holding a
+   direction. Boot with `beeb-smoke-test`, `run_frames` to the state, then `write_memory` the
+   inputs. `save_state` here so the same state can be restored for the "after" build.
+
+4. **Set both breakpoints up front, then walk them one per run.** A run that starts with PC
+   already on a breakpoint returns immediately with 0 cycles, so the sweep is: read, *clear the
+   breakpoint that just fired*, run to the next. Breakpoints fire under `run_for_cycles` (an
+   older note said only `run_frames`; both ports carry the correction).
+
+   ```
+   set_breakpoint    session_id, address: <entry>,  type: "execute"     # note the id
+   set_breakpoint    session_id, address: <return>, type: "execute"
+   run_for_cycles    session_id, cycles: 1000000            # stops at the entry
+   read_registers    session_id                              # note elapsed_cycles (A)
+   clear_breakpoint  session_id, id: <entry bp id>
+   run_for_cycles    session_id, cycles: 1000000            # stops at the return
+   read_registers    session_id                              # elapsed_cycles (B); cost = B - A
+   ```
+
+   `clear_breakpoint id: 0` clears them all when you are done.
+
+5. **Average about 128 passes for anything a sprite touches.** One busy pass is not a typical
+   one (Paradroid's rotor phase cycles every 8). Re-set the entry breakpoint after each pair
+   and repeat; anchor the timeline on something that recurs (a field counter increment) so the
+   samples are comparable. Report min, typical and max, and say which pass the max was.
+
+6. **One site at a time if you patch stubs instead of using breakpoints.** Instrumenting two
+   sites at once reliably hung Paradroid's main loop.
+
+7. **Optional: the zero-byte stub, for "where against the raster does this phase end, over
+   many passes"** when the build has no room for a debug flag. Find RAM the game never writes
+   (Paradroid used `&0130-&017E` after *measuring* it untouched - seed with `&A5`, play, read
+   back; see `beeb-bss-bugs`). Hand-assemble per site: `JSR <real routine>`, `LDX <state byte>`,
+   `INC counter,X`, `RTS`; repoint the `JSR` operand at the stub (two-byte poke, keep the
+   originals); zero the counters; run 128 passes *scrolling* (a stationary player gives the
+   drawer nothing to do); read the histogram back. **Disassemble the stub and read it back as
+   code before the first run**: a branch two bytes short executed `JSR &6001` from
+   mid-instruction, mimicked a game hang and wrecked two sessions before it was found.
+
+   ```
+   write_memory   session_id, address: 0x0100, bytes: [0, 0, ... 48 zeros]
+   write_memory   session_id, address: 0x0140, bytes: [<stub bytes>]
+   disassemble    session_id, address: 0x0140, count: 20        # the parameter is count, not length
+   write_memory   session_id, address: <JSR operand>, bytes: [0x40, 0x01]
+   run_for_cycles session_id, cycles: 10223616                  # 128 passes at 2 fields each
+   read_memory    session_id, address: 0x0100, length: 48
+   ```
+
+8. **For "how many fit a frame", fit the FLOOR, not the mean** - a different question from one
+   routine's cost, and breakpoint pairs by hand cannot sample enough of it. Hook the top of the
+   tick and the end of its work headlessly (`template/tools/harness.mjs`: `onExec(main_loop)`,
+   `onExec(<end of work>)`, the cycle counter and the load beside each), collect a few thousand
+   ticks, and hand the rows to `tools/floorfit.mjs`: least squares through the MINIMUM work at
+   each load with >= 5 samples. Per-tick work swings by orders of magnitude for reasons that are
+   not the load (1942: a disc-loading seam tick of 663,371 cycles), and a mean fit over all of it
+   went NEGATIVE a blit; the floor fit gave 7,257 + 5,218 a blit, 13 objects in a 79,872-cycle
+   tick. **Read the slope, not the peak** - the peak is whichever tick was busiest, and it moved
+   978 cycles between two of 1942's builds whose slope moved 7. `docs/verification.md` procedure 19.
+
+9. **A COUNTED figure is suspect.** Cycles added up off the listing priced 1942's decision 103 at
+   -13 a blit; the build measured +7, because the count priced the path that got cheaper and
+   forgot the branch on the one that did not. Its counted figures were also wrong by a fifth and
+   once by 2.5x. Label every figure MEASURED, COUNTED or PROJECTED, measure a before and an after
+   as a PAIR (same day, same jsbeeb, same run), and print the jsbeeb version beside it: 2.3.0
+   against 1.25.0 changed three of nine of 1942's reports.
+
+10. **For a raster-phase claim, count the I/O as well as the instructions.** A cycle-counted line
+   is 128 cycles in a 2 MHz mode; each CRTC write costs 6 and lands on the next 1 MHz slot, a
+   palette write costs 4 wherever it is (above). So a CRTC write can only land on an even C0,
+   which decides where a cut is possible (R8 every 2 characters), and a lead that is off by one
+   cycle can be invisible for the CRTC and one character out for the palette. Record each
+   write's C0 in a harness (`h.onWrite`, `hc`) rather than adding the listing up: phX's probes
+   were scored "R8 at C0 62 in 200 of 200 lines".
+
+11. **Record the number with its units and its state** in the layer doc: "6,155 cycles a sprite,
+   restore + draw, stationary, DEV build, 2026-09-03". A frame meter in microseconds is half the
+   cycle count - say which. An in-guest bracket on the User VIA T1 is
+   `cycles = 2 * ((before - after) AND &FFFF) - 46` (the 46 is the bracket's own cost).
