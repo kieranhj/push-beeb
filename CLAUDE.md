@@ -27,11 +27,19 @@ particles, the host (2 MHz) draws them in MODE 1 and plays the music. 25 Hz, sto
 python tools/build.py                              # -> build/push.ssd (+ push.lst, push.json)
 node tools/probe_spike.mjs --seconds=20 --shot=work/spike.png   # fps, waits, full-path count
 node tools/prof_para.mjs                           # the co-processor's time by source line
+python tools/arc_record.py                         # Push's state every field (A5000) -> work/rec
+python tools/rec.py                                # ... as segments
+python tools/model.py --variant=fixed              # the 6502 design scored against it
+python tools/arc_capture.py --every=2              # Push's frames -> work/ref; mock_mode1.py
 ```
+Arculator: the headless build in D:\archie\third-party\arculator-sarah (its mcp/ client), DLLs
+from C:\msys64\ucrt64\bin.
 jsbeeb via `JSBEEB_SRC=D:/beeb/third-party/jsbeeb-latest/src`; a Master fits the 65C102 at 4 MHz.
 
 ## Measured (jsbeeb main 2.22.1+c97b2c7)
 
+- Push on the A5000 (ARM3) holds 50 Hz; on the A3000 it drops frames, and its motion ticks per
+  frame while its script waits in fields - record on the A5000 (the designed choreography).
 - The spike: 480 grid particles at 24.4 fps free-running, 22.3 locked (PLAN.md step 1 table).
 - Boot (Toob / Rose recipe): !BOOT is the co-processor's program; it *LOADs HOST to FFFF0E00,
   points the host's WRCHV at it (OSWORD 6) and sends one character; the host clears the Tube's

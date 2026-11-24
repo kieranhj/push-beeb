@@ -132,10 +132,28 @@ for the music, the greets (1 bpp, 10 KB each), text. Co-processor (64 KB): code 
    stream, the host's plotter + erase in MODE 1, double-buffered; 490 particles, a fixed ball.
    Measure in jsbeeb (Master + Tube65C102 at 4 MHz, `tubeCpuMultiplier` 1): cycles a particle
    each side, the Tube's cost, the frame rate. Settles the particle count. Then KC's Turbo.
-2. **Reference**: Push in Arculator - frames, text, timing; Python model of both engines and the
-   ball in the 6502's fixed point; the colour ramps tried in MODE 1 (mock-ups from the frames).
-3. **The track**: Python version of the sequence script + ball physics + emitters -> per-frame
-   control data; checked against Push's frames.
+2. **Reference - done (2026-11-24).**
+   - `tools/arc_capture.py`: Push in headless Arculator (D:\archie\third-party\arculator-sarah),
+     every second field -> work/ref. **A5000 (ARM3)**: Push holds 50 Hz there; on the A3000 it
+     drops frames (856-1003 per 1000 fields) and, its motion ticking per frame while its script
+     waits in fields, runs 5-15% slow - the A5000 run is the designed choreography. Demo from field
+     124 (A5000) for 223.4 s.
+   - `tools/arc_record.py`: **Push's own state every field** (work/rec, 66 MB): ball, collider,
+     Minsky shifts, both particle arrays, emitter, palette, text, layers, and the logo/owl vertex
+     sets after precalc. `tools/rec.py` loads it and prints the demo as segments (17, matching
+     sequence-data.asm). This is the oracle, and the source of the track (step 3).
+   - `tools/model.py`: the 6502 grid design at 25 Hz in its own numbers (polar origins, s10.6,
+     the push table, snap) driven by the recorded ball and collider, scored against Push's
+     particles. Origins: median 0.45 px, 95% 1.1 px off Push's Minsky ones. Particles, per scene,
+     median 0.6-3.2 px (the morphs worst); the same algorithm in doubles 0.02-3.4 px, so the 25 Hz
+     step, not the arithmetic, is most of it. It found the spike's decay too weak (d/32 every
+     other frame = 0.969 for Push's 0.961): now d/32 + d/128 (0.9609); with that, alternate-frame
+     decay scores as well as every-frame. A morph keeps positions and moves origins (Push's
+     add_verts), so a shape event sets d = p - o_new.
+   - `tools/mock_mode1.py`: the colours (decided, above).
+3. **The track**: from the recording (work/rec): per 25 Hz frame the ball, collider, Minsky
+   shifts -> global angle and scale, palette, text, layers; shape events (new origins: the vertex
+   sets and Push's procedural shapes); the free particles' spawns. Packed; checked by model.py.
 4. **Engines**: grid (shapes, morphs via new origins), free particles + emitter, the ball,
    text/images, palettes; each checked against the model in jsbeeb.
 5. **Music** on the host; **the whole sequence**, disc, whole-demo checks in jsbeeb, KC's Turbo,
