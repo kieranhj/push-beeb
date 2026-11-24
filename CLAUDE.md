@@ -9,12 +9,12 @@ particles, the host (2 MHz) draws them in MODE 1 and plays the music. 25 Hz, sto
 
 ## Rules
 
-- **The four rules** (beeb-port-kit PORTING.md 1): the original is the specification; deviations
+- **The four rules** (beeb-port-kit PORTING.md §1): the original is the specification; deviations
   are agreed before they are built and written down after; no hardware abstraction layer, one
   layer at a time, visible in the emulator before the next; measure, do not recall.
 - Decisions are KC's; write them in PLAN.md after.
-- Kit: `D:eeb\mineeeb-port-kit` (skills copied into `.claude/skills`); Tube prior art: Rose
-  `D:rchie\mine\Rosebc\docs	ube.md` (and its build/*-tube), `D:eeb\mine	ube-demo`.
+- Kit: `D:\beeb\mine\beeb-port-kit` (skills copied into `.claude/skills`); Tube prior art: Rose
+  `D:\archie\mine\Rose\bbc\docs\tube.md` (and its build/*-tube), `D:\beeb\mine\tube-demo`.
 - **Measure, do not recall**: jsbeeb main (`D:/beeb/third-party/jsbeeb-latest/src`), a Master
   with the Tube65C102 (4 MHz). Hand cycle counts are estimates until measured.
 - The choreography is Push's own: derive it from its source, don't invent it.
