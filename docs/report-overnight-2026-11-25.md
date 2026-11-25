@@ -9,11 +9,11 @@ averages 3.1 fields a frame (16 fps), and the busy scenes run at 10-20 fps. The 
 the choreography on the music's beat by skipping frames, so it stays in step but looks choppy.
 How to get to 25 Hz is your call (below). Nothing has been merged, and the branch has no remote.
 
-**Try it:** the WIP published after step 3 (before the greets and text), on your phone:
+**Try it** on your phone. This is the latest WIP (step 4: everything above):
 
-https://bbc.xania.org/?disc=https://bitshifters.github.io/content/wip/push-beeb-wip.ssd%3Fv%3D2bb43a2&autoboot&model=Master&coProcessor=true
+https://bbc.xania.org/?disc=https://bitshifters.github.io/content/wip/push-beeb-wip.ssd%3Fv%3D2c4aa2b&autoboot&model=Master&coProcessor=true
 
-A newer WIP with the greets and text is linked at the end if it was published. The local disc is
+The local disc is
 `build/push.ssd` (branch `overnight-track`; build with `python tools/build.py`). It boots in
 about 13 s; before tonight's change the load was 43 s.
 
@@ -99,7 +99,7 @@ Speed (your call above), then the TAKEN rows, then real hardware.
 
 | Branch | Head | Merged | Pushed | Published |
 |---|---|---|---|---|
-| `overnight-track` (push-beeb) | see `git log -1` (steps 1-5 + this report) | no (master is `e289f14`) | no (no remote) | WIP from `2bb43a2` (step 3), per your "publish WIPs after each step" |
-| bitshifters.github.io `master` | `20f7fcb` "Push BBC WIP: the whole demo plays..." | - | yes | push-beeb-wip.ssd, served hash checked |
+| `overnight-track` (push-beeb) | see `git log -1` (steps 1-5 + this report) | no (master is `e289f14`) | no (no remote) | WIPs from `2bb43a2` (step 3) and `2c4aa2b` (step 4), per your "publish WIPs after each step" |
+| bitshifters.github.io `master` | `20f7fcb` (step 3), `088e294` (step 4) | - | yes | push-beeb-wip.ssd, served hash checked |
 
 Its unrelated modified START_HERE.md was left alone.
