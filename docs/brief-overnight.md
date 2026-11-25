@@ -22,4 +22,4 @@ Report: `docs/report-overnight-2026-11-25.md`. Decisions not settled by Push or 
 4. **Text and greets** (pre-rendered from the reference captures).
 5. **Music** (the Push SN VGI on the host).
 
-Resume point: **step 4** (steps 1, 2, 3, 5 in jsbeeb; tools/assets.py makes the greets and text assets, the host code to draw them is not written): add the host's text and greets drawing (src/host.6502), then the speed work (the report's fps table: 10-20 fps in the busy scenes).
+Resume point: **the speed work** (steps 1-5 done in jsbeeb; docs/report-overnight-2026-11-25.md): KC decides the particle count or frame rate for the busy scenes (the report's table), then the TAKEN decisions, then KC's Turbo.

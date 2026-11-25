@@ -25,6 +25,8 @@ EVNTV = &0220
 MUSIC_INIT = &2000 : MUSIC_TICK = &2003
 musicon = &A8                       ; (the player's zero page: &A0-&A3)
 fpend = &A9                         ; fields not yet sent to the co-processor
+ploop = &AA                         ; 2: the particle loop this frame (OR/AND, or EOR on greets)
+NIBH = &2F00                        ; a greets map byte's first screen byte, NIB[b >> 4] (made at boot)
 palpend = &89 : palcur = &8A        ; the palette asked for, and shown
 cxl = &8B : cxh = &8C : cyl = &8D : cyh = &8E : cr = &8F   ; a ball (screen px; radius)
 x0l = &90 : x0h = &91 : x1l = &92 : x1h = &93 : yl = &94 : yh = &95
@@ -65,12 +67,11 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .@  bit &fee6 : bpl @-
     lda &fee7 : cmp #&a5 : bne @-   ; the co-processor's ack
 
-    \ clear the shadow screen (the co-processor's MODE 1 cleared main)
+    \ clear both screens (main held the boot's staged sideways files), shadow last
+    lda ACCCON : and #&fb : sta ACCCON
+    jsr cls
     lda ACCCON : ora #4 : sta ACCCON
-    lda #&30 : sta a1 + 1 : lda #0 : sta a1 : tay
-.cls
-    sta (a1), y : iny : bne cls
-    inc a1 + 1 : ldx a1 + 1 : cpx #&80 : bne cls
+    jsr cls
     lda ACCCON : and #&fe : sta ACCCON  ; display main, draw shadow
     lda #1 : sta buf
     stz frames : stz frames + 1 : stz hstall : stz hstall + 1 : stz hstall + 2
@@ -85,18 +86,28 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda #4 : sta &f4 : sta &fe30
     lda ACCCON : ora #8 : sta ACCCON    ; Y: HAZEL at &C000
     ldx #0
-.@  lda &2c00, x : sta &c000, x : lda &2d00, x : sta &c100, x : lda &2e00, x : sta &c200, x
-    lda &2f00, x : sta &c300, x : inx : bne @-
+.@  lda &0900, x : sta &c000, x : inx : bne @-
     lda #&24 : ldx #&00 : ldy #&80 : sec   ; the ring page, the tune at &8000, loop
     jsr MUSIC_INIT
     lda ACCCON : and #&f7 : sta ACCCON
     pla : sta &f4 : sta &fe30
     lda #1 : sta musicon
+    \ the greets' nibble table: NIBH[b] = NIB[b >> 4] (tools/assets.py)
+    ldx #0
+.@  txa : lsr a : lsr a : lsr a : lsr a : tay : lda NIB, y : sta NIBH, x
+    inx : bne @-
+    stz gcur : stz gb : stz gb + 1 : stz tcur : stz tb : stz tb + 1 : stz trep : stz trep + 1
     lda vcount : sta lastflip           ; (the fields of the load don't count)
     stz ballr0 : stz ballr0 + 1                 ; no ball in either buffer yet
     cli
 
 .frame
+    \ the loop for this buffer: EOR when it holds greets (an erase then puts back the greets'
+    \ pixels exactly), else draw by OR and erase by the particle's own pixel mask
+    ldx buf : lda gb, x : beq @+
+    lda #LO(eparticle) : sta ploop : lda #HI(eparticle) : sta ploop + 1
+    jmp eparticle
+.@  lda #LO(particle) : sta ploop : lda #HI(particle) : sta ploop + 1
     \ ---- the stream: draw, or erase (pattern bit 7) with the particle's own pixel mask ----
 .particle
     RD
@@ -144,12 +155,49 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     ldy pat : lda EMB, y : ldy #8 : and (a2), y : sta (a2), y
 .@  jmp particle
 
-\ ---- commands: &00 end of frame, &01 id palette, &02 xl xh yl yh r the ball ----
+\ ---- the stream in EOR (a buffer holding greets): draw and erase alike ----
+.eparticle
+    RD
+    cmp #&30 : bcs @+ : jmp command
+.@  bpl @+ : jmp ewrap
+.@  sta a1 + 1
+    RD : sta a1
+    RD : and #&7f : tay
+    lda (a1) : eor PA1, y : sta (a1)
+    sty pat : ldy #1
+    lda (a1), y : ldy pat : eor PA2, y : ldy #1 : sta (a1), y
+    ldy pat : lda PB1, y : beq eparticle
+    ldy #8 : eor (a1), y : sta (a1), y
+    ldy pat : lda PB2, y : ldy #9 : eor (a1), y : sta (a1), y
+    bra eparticle
+.ewrap
+    and #&7f : sta a1 + 1
+    RD : sta a1
+    clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
+    RD : and #&7f : tay
+    lda (a1) : eor PA1, y : sta (a1)
+    lda (a2) : eor PA2, y : sta (a2)
+    lda PB1, y : beq @+
+    sty pat : ldy #8 : eor (a1), y : sta (a1), y
+    ldy pat : lda PB2, y : ldy #8 : eor (a2), y : sta (a2), y
+.@  jmp eparticle
+
+\ ---- commands: &00 end of frame, &01 id palette, &02 xl xh yl yh r the ball, &03 g greets,
+\ &04 id ny text (ny = -y) ----
 .command
-    cmp #1 : beq palcmd
-    cmp #2 : beq ballcmd
-\ the end of the frame: this buffer's new ball (drawn last, so nothing else touches it), the flip
+    cmp #1 : bne @+ : jmp palcmd
+.@  cmp #2 : bne @+ : jmp ballcmd
+.@
+    cmp #3 : bne @+
+    RD : sta gcur : jmp (ploop)
+.@  cmp #4 : bne endframe
+    RD : sta tcur : RD : sta tncur : jmp (ploop)
+\ the end of the frame: the greets and text, this buffer's new ball (drawn last, so nothing else
+\ touches it), the flip
 .endframe
+    ldx buf : lda gcur : cmp gb, x : beq @+
+    jsr greets_load
+.@  jsr text_update
     ldx buf : lda ballr0, x : beq flip
     jsr ball_load : jsr ball_eor
 .flip
@@ -168,7 +216,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .@  jmp frame
 .palcmd
     RD : sta palpend
-    jmp particle
+    jmp (ploop)
 \ the ball: erase this buffer's old one first (EOR: exact, whatever was drawn since), keep the new
 .ballcmd
     ldx buf : lda ballr0, x : beq @+
@@ -177,13 +225,21 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     RD : sta ballxl0, x : RD : sta ballxh0, x
     RD : sta ballyl0, x : RD : sta ballyh0, x
     RD : sta ballr0, x
-    jmp particle
+    jmp (ploop)
 
 .ball_load                          ; X = buffer
     lda ballxl0, x : sta cxl : lda ballxh0, x : sta cxh
     lda ballyl0, x : sta cyl : lda ballyh0, x : sta cyh
     lda ballr0, x : sta cr
     rts
+
+.cls
+{
+    lda #&30 : sta a1 + 1 : lda #0 : sta a1 : tay
+.c  sta (a1), y : iny : bne c
+    inc a1 + 1 : ldx a1 + 1 : cpx #&80 : bne c
+    rts
+}
 
 \ a filled circle of colour 3, EOR, clipped to 320 x 256: rows dy = -r .. r, each the span
 \ cx +- CIRC[r * 32 + |dy|]
@@ -292,21 +348,163 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 
 ALIGN 256
 INCLUDE "../build/tables_host.6502"
-ALIGN 256
 .end
 ENDSECTION
 
 ASSERT end <= &2000                 ; the music player (src/music.asm) from &2000
 
 \ the music: the player at &2000 (src/music.asm), its ring at &2400; the tune at &8000 in bank 4,
-\ its tail (TUNEB, loaded at &2C00) copied on into HAZEL at &C000
+\ its tail (TUNEB, loaded at &0900) copied on into HAZEL at &C000
 SECTION Music, org = &2000, load = &FFFF2000, exec = &FFFF2000, filename = "MUSIC"
     INCBIN "../build/MUSIC"
 ENDSECTION
-SECTION TuneA, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "TUNEA"
+SECTION TuneA, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "SR4"
+.tunea_s
     INCBIN "../build/TUNEA"
+.tunea_e
 ENDSECTION
-SECTION TuneB, org = &2C00, load = &FFFF2C00, exec = &FFFF2C00, filename = "TUNEB"
+\ the greets and text (loaded by the co-processor at &2C00, free once the boot is done with it)
+SECTION Host2, org = &2C00, load = &FFFF2C00, exec = &FFFF2C00, cmos = 1, filename = "HOST2"
+.host2
+INCLUDE "../build/assets_host.6502"
+
+\ ---- greets (tools/assets.py: GREETS1 in bank 5, GREETS2 in bank 6, at &8000) ----
+\ A = the greets now (0 none): this buffer (the one the CPU sees at &3000) cleared, or the
+\ greets' nibble map expanded into it. Once per change per buffer (~0.2 s), while the co-
+\ processor's clearing frames have every particle off.
+.greets_load
+{
+    ldx buf : sta gb, x
+    cmp #0 : bne load
+    lda #&30 : sta a1 + 1 : stz a1 : ldy #0 : lda #0
+.c  sta (a1), y : iny : bne c
+    inc a1 + 1 : ldx a1 + 1 : cpx #&80 : bne c
+    rts
+.load
+    clc : adc #4 : tax                  ; bank 5 or 6
+    lda &f4 : pha
+    stx &f4 : stx &fe30
+    lda #&80 : sta sa + 2 : lda #&30 : sta da + 2 : sta db + 2
+    ldx #0 : ldy #0
+.a  stx tmp
+.sa lda &8000, x : tax
+    lda NIBH, x
+.da sta &3000, y : iny
+    txa : and #15 : tax : lda NIB, x
+.db sta &3000, y
+    ldx tmp : inx
+    iny : bne a
+    inc da + 2 : inc db + 2
+    txa : bne a
+    inc sa + 2
+    lda sa + 2 : cmp #&a8 : bne a
+    pla : sta &f4 : sta &fe30
+    rts
+}
+
+\ ---- text: Push's credits (tools/assets.py: TEXTS in bank 5 at &A800, ORed in colour 3) ----
+\ This buffer's text brought up to date: moved or changed, the old block is cleared and the new
+\ drawn whole; else TREP of its rows are drawn again (the particles' erases leave holes in it).
+TREP = 4
+.text_update
+{
+    ldx buf
+    lda tcur : cmp tb, x : bne changed
+    lda tncur : cmp tnb, x : bne changed
+    lda tcur : beq out
+    sta tid : lda tncur : sta tny
+    lda trep, x : sta tr0 : lda #TREP : sta tnr : lda #1 : sta tmode
+    jsr text_block
+    ldx buf : lda trep, x : clc : adc #TREP : ldy tcur : cmp TEXT_H, y : bcc @+ : lda #0
+.@  sta trep, x
+.out
+    rts
+.changed
+    lda tb, x : beq @+
+    sta tid : lda tnb, x : sta tny
+    stz tr0 : lda #255 : sta tnr : stz tmode
+    jsr text_block
+.@  ldx buf : lda tcur : sta tb, x : lda tncur : sta tnb, x : stz trep, x
+    lda tcur : beq out
+    sta tid : lda tncur : sta tny
+    stz tr0 : lda #255 : sta tnr : lda #1 : sta tmode
+    jmp text_block
+}
+
+\ text tid at y = -tny: its rows tr0 .. tr0 + tnr - 1 (to its height), drawn (tmode 1) or cleared
+.text_block
+{
+    lda &f4 : pha
+    lda #5 : sta &f4 : sta &fe30
+    ldy tid
+    lda TEXT_W, y : sta tw : lda TEXT_COL, y : sta tcol
+    \ the source: TEXT_OFS[tid] + tr0 * W
+    tya : asl a : tax
+    lda TEXT_OFS, x : sta a2 : lda TEXT_OFS + 1, x : sta a2 + 1
+    ldx tr0 : beq srcok
+.m  clc : lda a2 : adc tw : sta a2 : bcc @+ : inc a2 + 1
+.@  dex : bne m
+.srcok
+    \ the first row's y: 128 + tny + TOP (signed) + tr0 (16-bit)
+    lda TEXT_TOP, y : sta ty : lda #0 : bit ty : bpl @+ : lda #&ff
+.@  sta ty + 1
+    clc : lda ty : adc #128 : sta ty : lda ty + 1 : adc #0 : sta ty + 1
+    clc : lda ty : adc tny : sta ty : bcc @+ : inc ty + 1
+.@  clc : lda ty : adc tr0 : sta ty : bcc @+ : inc ty + 1
+.@  \ the rows: tnr of them, at most to the text's height
+    sec : lda TEXT_H, y : sbc tr0 : cmp tnr : bcs @+ : sta tnr
+.@  lda tnr : beq done
+.row
+    lda ty + 1 : bne done               ; below the screen (the rest are too)
+    ldy ty : ldx tcol
+    clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
+    ldy #0 : ldx tw
+    lda tmode : beq clear
+.draw
+    lda (a2), y : ora (a1) : sta (a1)
+    iny
+    clc : lda a1 : adc #8 : sta a1 : bcc @+ : inc a1 + 1
+.@  dex : bne draw
+    bra next
+.clear
+    lda #0 : sta (a1)
+    clc : lda a1 : adc #8 : sta a1 : bcc @+ : inc a1 + 1
+.@  dex : bne clear
+.next
+    clc : lda a2 : adc tw : sta a2 : bcc @+ : inc a2 + 1
+.@  inc ty : bne @+ : inc ty + 1
+.@  dec tnr : bne row
+.done
+    pla : sta &f4 : sta &fe30
+    rts
+}
+
+.gcur SKIP 1 : .gb SKIP 2                   ; the greets asked for; in each buffer
+.tcur SKIP 1 : .tncur SKIP 1                ; the text asked for, its -y
+.tb SKIP 2 : .tnb SKIP 2 : .trep SKIP 2     ; in each buffer: the text, its -y, the next row to redo
+.tid SKIP 1 : .tny SKIP 1 : .tr0 SKIP 1 : .tnr SKIP 1 : .tmode SKIP 1
+.tw SKIP 1 : .tcol SKIP 1 : .ty SKIP 2
+.host2_end
+ENDSECTION
+ASSERT host2_end <= NIBH
+
+\ the greets and the credits text, in sideways RAM (tools/assets.py); the co-processor *SRLOADs them
+SECTION Greets1, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "SR1"
+.greets1_s
+    INCBIN "../build/GREETS1"
+.greets1_e
+ENDSECTION
+SECTION Greets2, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "SR2"
+.greets2_s
+    INCBIN "../build/GREETS2"
+.greets2_e
+ENDSECTION
+SECTION Texts, org = &A800, load = &FFFFA800, exec = &FFFFA800, filename = "SR3"
+.texts_s
+    INCBIN "../build/TEXTS"
+.texts_e
+ENDSECTION
+SECTION TuneB, org = &0900, load = &FFFF0900, exec = &FFFF0900, filename = "TUNEB"
 .tuneb
     INCBIN "../build/TUNEB"
 .tuneb_end

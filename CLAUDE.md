@@ -53,3 +53,9 @@ jsbeeb via `JSBEEB_SRC=D:/beeb/third-party/jsbeeb-latest/src`; a Master fits the
 - Baron: branches go out of range easily in the long PASS macro - use `bcc @+ : jmp x`.
 
 - Push's coordinates: origin at the screen centre, y up; 320x256; particles are 2x2 blocks.
+- Sideways RAM at boot: *SRLOAD from the co-processor took 35 s for 38 KB in jsbeeb, and OSWORD
+  &42 from co-processor memory hangs; *LOAD to host &3000 + OSWORD &42 host-to-host takes ~6 s.
+- Baron: a label in another SECTION is not visible (sizes go through build/sizes.6502); two
+  `.@` close together make `beq @+` land on the wrong one - name the label.
+- The host must never wait on R1 h->p (the co-processor drains it only at frame starts while it
+  may be filling the FIFO): the field count is sent only when the latch is free (fpend).

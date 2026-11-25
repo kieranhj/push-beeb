@@ -24,7 +24,9 @@ R1D = &FEF9
 CX        = 160 * 64        ; screen centre, s10.6
 CY        = 128 * 64
 MAXN      = 490             ; particles (two passes: 0-239, 240-489)
-CMD_END = 0 : CMD_PAL = 1 : CMD_BALL = 2
+CMD_END = 0 : CMD_PAL = 1 : CMD_BALL = 2 : CMD_GREETS = 3 : CMD_TEXT = 4
+text = &90 : tny = &91              ; Push's text (5-7 the credits, 0 none) and its -y
+gwant = &92 : glive = &93           ; the greets the track asks for (mode bits 3-4), and drawn
 
 \ the track's frame flags and mode bits (tools/track.py)
 F_BALL = 1 : F_BALLABS = 2 : F_COLL = 4 : F_COLLABS = 8 : F_RADII = 16 : F_MINSKY = 32 : F_STATE = 64 : F_SHAPE = 128
@@ -525,9 +527,24 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     ldx #0
 .vdu
     lda vdu_init, x : jsr OSWRCH : inx : cpx #vdu_init_end - vdu_init : bne vdu
-    ldx #LO(cmd_tunea) : ldy #HI(cmd_tunea) : jsr OSCLI    ; the music (src/music.asm), host side
+    \ the sideways RAM files (the greets and text: tools/assets.py; the tune): each *LOADed into
+    \ the host's screen (black now) and copied to its bank by OSWORD &42 - *SRLOAD from a co-
+    \ processor took 35 s for these 38 KB in jsbeeb (OSWORD &42 from co-processor memory hangs)
+    ldx #0
+.srfile
+    stx tmp
+    lda srtab, x : sta srcmd + 5 : lda srtab + 1, x : sta srcmd + 6   ; the name's two letters
+    lda srtab + 2, x : sta srcmd + 7
+    ldx #LO(srcmd) : ldy #HI(srcmd) : jsr OSCLI
+    ldx tmp
+    lda srtab + 3, x : sta swblk + 5 : lda srtab + 4, x : sta swblk + 6     ; length
+    lda srtab + 5, x : sta swblk + 7                                      ; bank
+    lda srtab + 6, x : sta swblk + 8 : lda srtab + 7, x : sta swblk + 9     ; sideways address
+    lda #&42 : ldx #LO(swblk) : ldy #HI(swblk) : jsr OSWORD
+    lda tmp : clc : adc #8 : tax : cpx #4 * 8 : bne srfile
     ldx #LO(cmd_tuneb) : ldy #HI(cmd_tuneb) : jsr OSCLI
     ldx #LO(cmd_music) : ldy #HI(cmd_music) : jsr OSCLI
+    ldx #LO(cmd_host2) : ldy #HI(cmd_host2) : jsr OSCLI
     ldx #LO(cmd_load) : ldy #HI(cmd_load) : jsr OSCLI
     lda #&0e : sta owblk : lda #LO(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
     lda #&0f : sta owblk : lda #HI(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
@@ -542,6 +559,10 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
 .@  bit &fefe : bpl @- : lda &feff : cmp #&a5 : bne @-
 .@  bit &fefe : bvc @-
     lda #&a5 : sta &feff            ; ack
+    \ the particle state's arrays to zero (they are not on the disc)
+    stz apt : lda #HI(ARRAYS) : sta apt + 1 : lda #0 : tay
+.@  sta (apt), y : iny : bne @-
+    inc apt + 1 : ldx apt + 1 : cpx #HI(ARRAYS_END) : bne @-
     lda #HI(T1LO) : sta t1lo + 1
     lda #HI(T1HI) : sta t1hi + 1
     lda #HI(T3LO) : sta t3lo + 1
@@ -564,7 +585,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     stz frame : stz frame + 1 : stz stall : stz stall + 1 : stz stall + 2 : stz mv : stz mv + 1
     stz phase : stz rot : stz expn : stz mode : stz total : stz total + 1 : stz lim0 : stz lim1
     stz gridlive : stz alloff : lda #&ff : sta palsent : sta shape
-    stz live : stz clearing : stz emitter : lda #&ac : sta seed : lda #&e1 : sta seed + 1
+    stz live : stz clearing : stz glive : stz text : stz emitter : lda #&ac : sta seed : lda #&e1 : sta seed + 1
     lda #240 : sta flim0 : lda #FPOOL - 240 : sta flim1
     stz chunkno : stz fleft : stz collr : stz debt : stz skipping : stz tframe : stz tframe + 1
 
@@ -598,16 +619,23 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     stz want
     lda mode : and #MODE_GRID : beq @+ : lda #1 : sta want
 .@  lda mode : and #MODE_FREE : beq @+ : lda #2 : sta want
-.@  lda want : cmp live : beq same
+.@  lda mode : lsr a : lsr a : lsr a : and #3 : sta gwant
+    lda want : cmp live : bne switch
+    lda gwant : cmp glive : beq same
+.switch
     lda live : beq estart
     lda clearing : bne clear
     lda #2 : sta clearing
 .clear
-    dec clearing : bne @+
-    stz live                        ; cleared: the new one starts next frame
-.@  lda #1 : sta alloff
+    dec clearing : bne alloffs
+    lda gwant : sta glive           ; cleared (both buffers: the host has the greets in each now)
+    lda want : cmp live : beq alloffs   ; (the greets alone changed: the particles carry on)
+    stz live                        ; the new engine starts next frame
+.alloffs
+    lda #1 : sta alloff
     jmp grid                        ; (the off path only touches the delta arrays: any engine's)
 .estart
+    lda gwant : sta glive
     lda want : sta live
     cmp #2 : bne same
     jsr free_init
@@ -673,7 +701,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     lda ROTL, x : sta dA : lda ROTM, x : sta dA + 1 : lda ROTH, x : sta dA + 2
 .@  lda flags : and #F_STATE : beq @+
     jsr tbyte : sta mode : jsr tbyte : sta pal
-    jsr tbyte : jsr tbyte                   ; text, its y (step 4)
+    jsr tbyte : sta text : jsr tbyte : sta tny      ; text, its -y
     jsr tbyte : sta emitter
     \ the force (px / tick x 4096) x 2: two ticks a frame
     jsr tbyte : sta fx2 : jsr tbyte : sta fx2 + 1 : asl fx2 : rol fx2 + 1
@@ -720,7 +748,9 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
 .@  lda pal : cmp palsent : beq @+
     sta palsent
     lda #CMD_PAL : jsr send : lda pal : jsr send
-.@  lda #CMD_BALL : jsr send
+.@  lda #CMD_GREETS : jsr send : lda gwant : jsr send
+    lda #CMD_TEXT : jsr send : lda text : jsr send : lda tny : jsr send
+    lda #CMD_BALL : jsr send
     \ x = ballx / 64 + 160, y = 128 - bally / 64 (16-bit), r = (ballr + 4) / 8
     lda ballx : sta tmp : lda ballx + 1
     asl tmp : rol a : asl tmp : rol a : sta tmp     ; (ballx << 2) >> 8: px, low byte
@@ -967,10 +997,20 @@ PHASE4 = (2506 * 130) AND &FFFF     ; config 4 starts at Push's iteration 2506, 
 .vdu_init_end
 .cmd_load
     EQUS "LOAD HOST FFFF0E00", 13
-.cmd_tunea
-    EQUS "SRLOAD TUNEA 8000 4", 13
+.srcmd                              ; LOAD <name> FFFF3000 (the name patched: 3 letters + padding)
+    EQUS "LOAD ???   FFFF3000", 13
+.swblk                              ; OSWORD &42: write to sideways RAM from host &3000
+    EQUB &80 : EQUD &FFFF3000 : EQUW 0 : EQUB 0 : EQUW 0
+INCLUDE "../build/sizes.6502"
+.srtab                              ; name (3 letters: files SR1-SR4), length, bank, address
+    EQUS "SR1" : EQUW SIZE_GREETS1 : EQUB 5 : EQUW &8000
+    EQUS "SR2" : EQUW SIZE_GREETS2 : EQUB 6 : EQUW &8000
+    EQUS "SR3" : EQUW SIZE_TEXTS : EQUB 5 : EQUW &A800
+    EQUS "SR4" : EQUW SIZE_TUNEA : EQUB 4 : EQUW &8000
 .cmd_tuneb
-    EQUS "LOAD TUNEB FFFF2C00", 13
+    EQUS "LOAD TUNEB FFFF0900", 13
+.cmd_host2
+    EQUS "LOAD HOST2 FFFF2C00", 13
 .cmd_music
     EQUS "LOAD MUSIC FFFF2000", 13
 .owblk                              ; OSWORD 6: write a byte of host memory (addr, byte)
@@ -983,41 +1023,49 @@ ALIGN 256
 INCLUDE "../build/tables_para.6502"
 INCLUDE "../build/track_para.6502"
 ALIGN 256
-.GRID_R SKIP 512                    ; the shape (a ZX02 shape unpacks over these three)
-.GRID_THL SKIP 512
-.GRID_THH SKIP 512
-.RS SKIP 256                        ; r -> r x scale
-.CR SKIP 256                        ; half-pixel distance -> the push factor (+128)
-.TRKBUF SKIP TRACK_CHUNK_MAX + 16   ; the track chunk being played
-ALIGN 256
-.DXL SKIP 512
-.DXH SKIP 512
-.DYL SKIP 512
-.DYH SKIP 512
-.OXL SKIP 512
-.OXH SKIP 512
-.OYL SKIP 512
-.OYH SKIP 512
-.OUTL SKIP 512
-.OUTH SKIP 512
-.OUTP SKIP 512
-.PXH SKIP 512                       ; p's hi bytes (the ball test)
-.PYH SKIP 512
-.LCOL SKIP 512                      ; the last pixel's column and line
-.LY SKIP 512
-.FORCE SKIP 512                     ; the origin was refreshed: take the full path
-.DIRTY SKIP 512                     ; buffers still to be told of a change (2, 1, 0)
-.B0H SKIP 512                       ; what each buffer was last sent (&FF: nothing)
-.B0L SKIP 512
-.B0P SKIP 512
-.B1H SKIP 512
-.B1L SKIP 512
-.B1P SKIP 512
-.VXL SKIP 512                       ; the free particles' velocities (1/4096 px a tick)
-.VXH SKIP 512
-.VYL SKIP 512
-.VYH SKIP 512
-.ALIVE SKIP 512
+\ the particle state: zeros, not on the disc (the boot clears ARRAYS .. ARRAYS_END)
+.arrays
+ARRAYS = arrays
+GRID_R = ARRAYS                     ; the shape (a ZX02 shape unpacks over these three)
+GRID_THL = ARRAYS + &200
+GRID_THH = ARRAYS + &400
+RS = ARRAYS + &600                  ; r -> r x scale
+CR = ARRAYS + &700                  ; half-pixel distance -> the push factor (+128)
+TRKBUF = ARRAYS + &800              ; the track chunk being played
+ASSERT TRACK_CHUNK_MAX + 16 <= &700
+\ 512 each: d, o, the output, p's hi bytes (the ball test), the last pixel's column and line,
+\ FORCE (origin refreshed: the full path), DIRTY (buffers still to be told, 2/1/0), what each
+\ buffer was last sent (&FF: nothing), the free particles' velocities (1/4096 px a tick), ALIVE
+DXL = ARRAYS + &F00 + 0 * &200
+DXH = ARRAYS + &F00 + 1 * &200
+DYL = ARRAYS + &F00 + 2 * &200
+DYH = ARRAYS + &F00 + 3 * &200
+OXL = ARRAYS + &F00 + 4 * &200
+OXH = ARRAYS + &F00 + 5 * &200
+OYL = ARRAYS + &F00 + 6 * &200
+OYH = ARRAYS + &F00 + 7 * &200
+OUTL = ARRAYS + &F00 + 8 * &200
+OUTH = ARRAYS + &F00 + 9 * &200
+OUTP = ARRAYS + &F00 + 10 * &200
+PXH = ARRAYS + &F00 + 11 * &200
+PYH = ARRAYS + &F00 + 12 * &200
+LCOL = ARRAYS + &F00 + 13 * &200
+LY = ARRAYS + &F00 + 14 * &200
+FORCE = ARRAYS + &F00 + 15 * &200
+DIRTY = ARRAYS + &F00 + 16 * &200
+B0H = ARRAYS + &F00 + 17 * &200
+B0L = ARRAYS + &F00 + 18 * &200
+B0P = ARRAYS + &F00 + 19 * &200
+B1H = ARRAYS + &F00 + 20 * &200
+B1L = ARRAYS + &F00 + 21 * &200
+B1P = ARRAYS + &F00 + 22 * &200
+VXL = ARRAYS + &F00 + 23 * &200
+VXH = ARRAYS + &F00 + 24 * &200
+VYL = ARRAYS + &F00 + 25 * &200
+VYH = ARRAYS + &F00 + 26 * &200
+ALIVE = ARRAYS + &F00 + 27 * &200
+ARRAYS_END = ARRAYS + &F00 + 28 * &200
+ASSERT ARRAYS_END <= &F800
 .end
 ENDSECTION
 

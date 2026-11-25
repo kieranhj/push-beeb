@@ -161,7 +161,8 @@ def encode(frs, chunk=0):
         st = (fr['mode'], fr['pal'], fr['text'], fr['texty'], fr['emitter'], fr['force'], fr['total'])
         if st != prev['state']:
             flags |= F_STATE
-            fields += struct.pack('<BBBbBhhH', fr['mode'], fr['pal'], fr['text'], max(-128, min(127, fr['texty'])),
+            # the text's y as -y (unsigned): Push's text is only ever at y -110 to -139 (its slide in)
+            fields += struct.pack('<BBBBBhhH', fr['mode'], fr['pal'], fr['text'], max(0, min(255, -fr['texty'])),
                                   fr['emitter'], fr['force'][0], fr['force'][1], fr['total'])
             prev['state'] = st
         if fr['shape'] is not None:
@@ -240,7 +241,8 @@ def decode(sh, body, nframes):
             cur['rot'], cur['exp'] = struct.unpack_from('<bb', body, j); j += 2
         if flags & F_STATE:
             (cur['mode'], cur['pal'], cur['text'], cur['texty'], cur['emitter'], fx, fy, cur['total']) = \
-                struct.unpack_from('<BBBbBhhH', body, j); j += 11; cur['force'] = (fx, fy)
+                struct.unpack_from('<BBBBBhhH', body, j); j += 11; cur['force'] = (fx, fy)
+            cur['texty'] = -cur['texty']
         if flags & F_SHAPE:
             n, kind, px, py = struct.unpack_from('<BBhh', body, j); j += 6
             cur['shape'] = shapes[n]; cur['start'] = (kind, px, py)

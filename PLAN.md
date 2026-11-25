@@ -151,19 +151,25 @@ for the music, the greets (1 bpp, 10 KB each), text. Co-processor (64 KB): code 
      decay scores as well as every-frame. A morph keeps positions and moves origins (Push's
      add_verts), so a shape event sets d = p - o_new.
    - `tools/mock_mode1.py`: the colours (decided, above).
-3. **The track**: from the recording (work/rec): per 25 Hz frame the ball, collider, Minsky
-   shifts -> global angle and scale, palette, text, layers; shape events (new origins: the vertex
-   sets and Push's procedural shapes); the free particles' spawns. Packed; checked by model.py.
-4. **Engines**: grid (shapes, morphs via new origins), free particles + emitter, the ball,
-   text/images, palettes; each checked against the model in jsbeeb.
-5. **Music** on the host; **the whole sequence**, disc, whole-demo checks in jsbeeb, KC's Turbo,
-   a WIP (publish-wip, when KC says).
+3. **The track - done (overnight 2026-11-24/25; branch overnight-track, KC to review).**
+   `tools/track.py`: Push's recorded state as a 25 Hz frame stream (flags + deltas, 4.75 bytes a
+   frame) and 10 shape events, ZX02 in 256-frame chunks (22 KB). model.py --track scores 0.6-4.2
+   px median a scene against Push.
+4. **Engines - done in jsbeeb (overnight; report docs/report-overnight-2026-11-25.md).** The
+   co-processor plays the track (ball, collider, angle/scale, shapes and morphs, palette, the
+   grid; free particles with Push's emitters 3, 4, 6), the host draws the ball (EOR), the greets
+   (Push's own art, particles EOR over it) and the credits text (cut from the reference); the
+   time lock keeps the track on the music's time. Every scene matches the reference by eye
+   (work/compare_*.png) where the frame rate allows. **Speed is the open item**: 3.1 fields a
+   frame over the demo (16 fps), 21-50 frames per 100 fields by scene (the report's table).
+5. **Music - done in jsbeeb**: the Push SN VGI (space-trip-beeb) on the host's VSync event,
+   from bank 4 + HAZEL. **Still to do**: the speed (KC's call on the particle count / frame
+   rate), KC's Turbo, the release.
 
 ## Open
 
-- How the host code is loaded and started under the Tube (a host file run before the parasite
-  takes over, or code sent across), and where the host's interrupt handler lives.
-- Assembler: Baron (as space-trip-beeb) vs beebasm (the VGI player is beebasm source).
-- The Tube's host-side cost with polling (30 cycles for 3 bytes assumed); a timed, unpolled
-  stream would be cheaper if the co-processor always stays ahead.
-- Which colours per scene; whether 5 dithered steps read as a ramp.
+- **Speed** (the report): the busy scenes run at 10-20 fps; 400 always-moving free particles at
+  25 Hz is about the limit of both CPUs (co-processor ~650 cycles a particle, host ~160). KC: the
+  particle count, or the frame rate, per scene.
+- The fire spiral's resting particles (decisions.md 7) and the other TAKEN rows 1-10.
+- Real hardware: the boot (OSWORD &42 into banks 4-6, the tune's tail in HAZEL and at &0900).
