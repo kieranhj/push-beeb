@@ -64,6 +64,7 @@ zxsrc = &55 : zxdst = &57 : zxofs = &59 : zxbit = &5A : zxwrk = &5B   ; the ZX02
 flags = &5D : gridlive = &5E : alloff = &5F : palsent = &60
 dn = &61                    ; decays to do this update (the step's, times adv)
 adv = &94                   ; track frames since the last drawn one (1, more when the time lock skips)
+fx8 = &96 : fy8 = &98       ; 8F (4 frames' force), 2 bytes each
 dcls = &95                  ; a particle's step class: 1, 3 or 7 (updated every 2nd, 4th, 8th frame)
 dA = &62                    ; 3 bytes: the angle a frame
 shape = &65 : skind = &66 : spx = &67 : spy = &69   ; a pending shape event (spx, spy 2 bytes)
@@ -374,18 +375,33 @@ MACRO FPASS base, n, lim
 .@  lda alloff : beq @+ : jmp off
 .@  lda ALIVE + base, x : bne @+ : jmp off
 .@
-    \ v += 2F; v -= v >> 8
-    clc : lda VXL + base, x : adc fx2 : sta vxl : lda VXH + base, x : adc fx2 + 1 : sta vxh
-    sec : lda vxl : sbc vxh : sta vxl : ldy vxh : lda vxh : sbc EXT, y : sta vxh
-    clc : lda VYL + base, x : adc fy2 : sta vyl : lda VYH + base, x : adc fy2 + 1 : sta vyh
-    sec : lda vyl : sbc vyh : sta vyl : ldy vyh : lda vyh : sbc EXT, y : sta vyh
-    lda vxl : sta VXL + base, x : lda vxh : sta VXH + base, x
-    lda vyl : sta VYL + base, x : lda vyh : sta VYH + base, x
+    \ v at a quarter of the rate (docs/audit-speed-2026-11-25.md D): on its frame ((i + frame)
+    \ and 3 = 0) 4 frames' worth, v += 8F, v -= 2 (v >> 7); SPAWNAT's offset keeps the force's timing
+    txa : clc : adc frame : and #3 : bne moved
+    clc : lda VXL + base, x : adc fx8 : sta vxl : lda VXH + base, x : adc fx8 + 1 : sta vxh
+    ldy vxh : lda SHL1, y : ldy vxl : ora SHR7, y : asl a : sta tmp
+    ldy vxh : lda ASR7, y : rol a : sta tmp2
+    sec : lda vxl : sbc tmp : sta VXL + base, x : lda vxh : sbc tmp2 : sta VXH + base, x
+    clc : lda VYL + base, x : adc fy8 : sta vyl : lda VYH + base, x : adc fy8 + 1 : sta vyh
+    ldy vyh : lda SHL1, y : ldy vyl : ora SHR7, y : asl a : sta tmp
+    ldy vyh : lda ASR7, y : rol a : sta tmp2
+    sec : lda vyl : sbc tmp : sta VYL + base, x : lda vyh : sbc tmp2 : sta VYH + base, x
+.moved
     \ o += v >> 5 (2 ticks of v / 64: v is 1/4096 px, o 1/64)
-    ldy vxh : lda SHL3, y : ldy vxl : ora SHR5, y : clc : adc OXL + base, x : sta OXL + base, x
-    ldy vxh : lda ASR5, y : adc OXH + base, x : sta OXH + base, x
-    ldy vyh : lda SHL3, y : ldy vyl : ora SHR5, y : clc : adc OYL + base, x : sta OYL + base, x
-    ldy vyh : lda ASR5, y : adc OYH + base, x : sta OYH + base, x
+    ldy VXH + base, x : lda SHL3, y : ldy VXL + base, x : ora SHR5, y : clc : adc OXL + base, x : sta OXL + base, x
+    ldy VXH + base, x : lda ASR5, y : adc OXH + base, x : sta OXH + base, x
+    ldy VYH + base, x : lda SHL3, y : ldy VYL + base, x : ora SHR5, y : clc : adc OYL + base, x : sta OYL + base, x
+    ldy VYH + base, x : lda ASR5, y : adc OYH + base, x : sta OYH + base, x
+    \ d = 0 and away from the ball (most of them): p = o, at rest's colour
+    lda DXL + base, x : ora DXH + base, x : ora DYL + base, x : ora DYH + base, x : bne slow
+    lda OXH + base, x : sta pxh : sec : sbc bx0 : cmp bxw : bcs quick
+    lda OYH + base, x : sec : sbc by0 : cmp byw : bcc slow
+.quick
+    lda OXL + base, x : sta pxl
+    lda OYL + base, x : sta pyl : lda OYH + base, x : sta pyh
+    stz dxh : stz dyh
+    jmp bounds
+.slow
     \ p = o + d; the push
     lda DXL + base, x : sta dxl : lda DXH + base, x : sta dxh
     lda DYL + base, x : sta dyl : lda DYH + base, x : sta dyh
@@ -410,11 +426,11 @@ MACRO FPASS base, n, lim
     lda dyl : sta DYL + base, x : lda dyh : sta DYH + base, x
 .bounds
     \ destroyed past an edge it moves towards (Push: +-160, +-128 px)
-    lda vxh : bmi left
+    lda VXH + base, x : bmi left
     lda pxh : bmi bx : cmp #HI(160 * 64) : bcc bx : jmp dead
 .left
     lda pxh : bpl bx : cmp #HI((-160 * 64) AND &FFFF) : bcs bx : jmp dead
-.bx lda vyh : bmi down
+.bx lda VYH + base, x : bmi down
     lda pyh : bmi colour : cmp #HI(128 * 64) : bcc colour : jmp dead
 .down
     lda pyh : bpl colour : cmp #HI((-128 * 64) AND &FFFF) : bcs colour
@@ -422,13 +438,16 @@ MACRO FPASS base, n, lim
     stz ALIVE + base, x
     jmp off
 .colour
-    lda dxh : bpl @+ : eor #&ff
+    lda dxh : ora dyh : bne @+
+    lda LEVEL : sta lvl : jmp pxl0     ; (at rest)
+.@  lda dxh : bpl @+ : eor #&ff
 .@  cmp #8 : bcc @+ : lda #7
 .@  asl a : asl a : asl a : sta lvl
     lda dyh : bpl @+ : eor #&ff
 .@  cmp #8 : bcc @+ : lda #7
 .@  ora lvl : tay : lda LEVEL, y : sta lvl
     \ the pixel and the delta, as the grid's
+.pxl0
     clc : lda pxl : adc #LO(CX) : sta pxl : lda pxh : adc #HI(CX)
     cmp #80 : bcc @+ : jmp off
 .@  sta colb
@@ -531,6 +550,11 @@ MACRO SPAWNAT base
     sta VYH + base, x : lda plo : sta VYL + base, x
     clc : lda ephase : adc #LO(2086) : sta ephase : lda ephase + 1 : adc #HI(2086) : sta ephase + 1
 .done
+    \ FPASS steps v every 4th frame: v += (j - 1) 2F, j the frames to its first step, so the force
+    \ comes on time (docs/audit-speed-2026-11-25.md D: within ~2.7 px of exact over 6 s)
+    jsr voff
+    clc : lda VXL + base, x : adc tmp : sta VXL + base, x : lda VXH + base, x : adc tmp2 : sta VXH + base, x
+    clc : lda VYL + base, x : adc tmp3 : sta VYL + base, x : lda VYH + base, x : adc dn : sta VYH + base, x
     lda #2 : sta DIRTY + base, x
 }
 ENDMACRO
@@ -675,6 +699,8 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     PASS 240, MAXN - 240, lim1
     jmp passed
 .free
+    lda fx2 : asl a : sta fx8 : lda fx2 + 1 : rol a : sta fx8 + 1 : asl fx8 : rol fx8 + 1
+    lda fy2 : asl a : sta fy8 : lda fy2 + 1 : rol a : sta fy8 + 1 : asl fy8 : rol fy8 + 1
     jsr emit
     jsr bufptrs0
     FPASS 0, 240, flim0
@@ -870,6 +896,23 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     rts
 }
 
+\ SPAWNAT's velocity offset for slot X: (j - 1) 2F, j = -(X + frame) and 3 -> tmp, tmp2 (x), tmp3, dn (y)
+.voff
+{
+    stz tmp : stz tmp2 : stz tmp3 : stz dn
+    txa : clc : adc frame : eor #&ff : inc a : and #3 : tay
+    dey : beq out : bpl add
+    sec : lda #0 : sbc fx2 : sta tmp : lda #0 : sbc fx2 + 1 : sta tmp2
+    sec : lda #0 : sbc fy2 : sta tmp3 : lda #0 : sbc fy2 + 1 : sta dn
+    rts
+.add
+    clc : lda tmp : adc fx2 : sta tmp : lda tmp2 : adc fx2 + 1 : sta tmp2
+    clc : lda tmp3 : adc fy2 : sta tmp3 : lda dn : adc fy2 + 1 : sta dn
+    dey : bne add
+.out
+    rts
+}
+
 \ A to R1
 .send
 {
@@ -1017,6 +1060,16 @@ PHASE4 = (2506 * 130) AND &FFFF     ; config 4 starts at Push's iteration 2506, 
     EQUB 19, 2, 0, 0, 0, 0
     EQUB 19, 3, 0, 0, 0, 0
 .vdu_init_end
+\ ---- the tables, the track and the particle state ----
+ALIGN 256
+INCLUDE "../build/tables_para.6502"
+INCLUDE "../build/track_para.6502"
+\ the track chunk being played: straight after the track (read through tp, so unaligned; not on
+\ the disc), then from the next page the particle state: zeros, not on the disc either (the boot
+\ clears ARRAYS .. ARRAYS_END)
+.trkbuf
+TRKBUF = trkbuf
+\ the boot's strings and blocks, used only before the first chunk is unpacked over them
 .cmd_load
     EQUS "LOAD HOST FFFF0E00", 13
 .srcmd                              ; LOAD <name> FFFF3000 (the name patched: 3 letters + padding)
@@ -1041,54 +1094,44 @@ INCLUDE "../build/sizes.6502"
     EQUB &0e, &02, &ff, &ff, 0
 .oswpoke
     lda #6 : ldx #LO(owblk) : ldy #HI(owblk) : jmp OSWORD
-
-\ ---- the tables, the track and the particle state ----
-ALIGN 256
-INCLUDE "../build/tables_para.6502"
-INCLUDE "../build/track_para.6502"
-ALIGN 256
-\ the particle state: zeros, not on the disc (the boot clears ARRAYS .. ARRAYS_END)
-.arrays
-ARRAYS = arrays
+ARRAYS = (TRKBUF + TRACK_CHUNK_MAX + 16 + 255) AND &FF00
 GRID_R = ARRAYS                     ; the shape (a ZX02 shape unpacks over these three)
 GRID_THL = ARRAYS + &200
 GRID_THH = ARRAYS + &400
 RS = ARRAYS + &600                  ; r -> r x scale
 CR = ARRAYS + &700                  ; half-pixel distance -> the push factor (+128)
-TRKBUF = ARRAYS + &800              ; the track chunk being played
-ASSERT TRACK_CHUNK_MAX + 16 <= &700
 \ 512 each: d, o, the output, p's hi bytes (the ball test), the last pixel's column and line,
 \ FORCE (origin refreshed: the full path), DIRTY (buffers still to be told, 2/1/0), what each
 \ buffer was last sent (&FF: nothing), the free particles' velocities (1/4096 px a tick), ALIVE
-DXL = ARRAYS + &F00 + 0 * &200
-DXH = ARRAYS + &F00 + 1 * &200
-DYL = ARRAYS + &F00 + 2 * &200
-DYH = ARRAYS + &F00 + 3 * &200
-OXL = ARRAYS + &F00 + 4 * &200
-OXH = ARRAYS + &F00 + 5 * &200
-OYL = ARRAYS + &F00 + 6 * &200
-OYH = ARRAYS + &F00 + 7 * &200
-OUTL = ARRAYS + &F00 + 8 * &200
-OUTH = ARRAYS + &F00 + 9 * &200
-OUTP = ARRAYS + &F00 + 10 * &200
-PXH = ARRAYS + &F00 + 11 * &200
-PYH = ARRAYS + &F00 + 12 * &200
-LCOL = ARRAYS + &F00 + 13 * &200
-LY = ARRAYS + &F00 + 14 * &200
-FORCE = ARRAYS + &F00 + 15 * &200
-DIRTY = ARRAYS + &F00 + 16 * &200
-B0H = ARRAYS + &F00 + 17 * &200
-B0L = ARRAYS + &F00 + 18 * &200
-B0P = ARRAYS + &F00 + 19 * &200
-B1H = ARRAYS + &F00 + 20 * &200
-B1L = ARRAYS + &F00 + 21 * &200
-B1P = ARRAYS + &F00 + 22 * &200
-VXL = ARRAYS + &F00 + 23 * &200
-VXH = ARRAYS + &F00 + 24 * &200
-VYL = ARRAYS + &F00 + 25 * &200
-VYH = ARRAYS + &F00 + 26 * &200
-ALIVE = ARRAYS + &F00 + 27 * &200
-ARRAYS_END = ARRAYS + &F00 + 28 * &200
+DXL = ARRAYS + &800 + 0 * &200
+DXH = ARRAYS + &800 + 1 * &200
+DYL = ARRAYS + &800 + 2 * &200
+DYH = ARRAYS + &800 + 3 * &200
+OXL = ARRAYS + &800 + 4 * &200
+OXH = ARRAYS + &800 + 5 * &200
+OYL = ARRAYS + &800 + 6 * &200
+OYH = ARRAYS + &800 + 7 * &200
+OUTL = ARRAYS + &800 + 8 * &200
+OUTH = ARRAYS + &800 + 9 * &200
+OUTP = ARRAYS + &800 + 10 * &200
+PXH = ARRAYS + &800 + 11 * &200
+PYH = ARRAYS + &800 + 12 * &200
+LCOL = ARRAYS + &800 + 13 * &200
+LY = ARRAYS + &800 + 14 * &200
+FORCE = ARRAYS + &800 + 15 * &200
+DIRTY = ARRAYS + &800 + 16 * &200
+B0H = ARRAYS + &800 + 17 * &200
+B0L = ARRAYS + &800 + 18 * &200
+B0P = ARRAYS + &800 + 19 * &200
+B1H = ARRAYS + &800 + 20 * &200
+B1L = ARRAYS + &800 + 21 * &200
+B1P = ARRAYS + &800 + 22 * &200
+VXL = ARRAYS + &800 + 23 * &200
+VXH = ARRAYS + &800 + 24 * &200
+VYL = ARRAYS + &800 + 25 * &200
+VYH = ARRAYS + &800 + 26 * &200
+ALIVE = ARRAYS + &800 + 27 * &200
+ARRAYS_END = ARRAYS + &800 + 28 * &200
 ASSERT ARRAYS_END <= &F800
 .end
 ENDSECTION

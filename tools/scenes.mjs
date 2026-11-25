@@ -11,7 +11,10 @@ const T = cpu.tube.memory, h = a => cpu.readmem(a);
 const k = () => T[0x70] | T[0x71] << 8, shown = () => h(0x7d) | h(0x7e) << 8;
 const st = () => T[0x30] | T[0x31] << 8 | T[0x32] << 16, hst = () => h(0x80) | h(0x81) << 8 | h(0x82) << 16;
 const mv = () => T[0x38] | T[0x39] << 8;
-const ALIVE = 62720, OUTH = 53504;
+import { readFileSync } from "node:fs";
+const SYMS = readFileSync("build/push.json", "utf8");
+const symv = (name) => { const key = `"${name}": {"value": `; const i = SYMS.indexOf(key); return parseInt(SYMS.slice(i + key.length), 10); };
+const OUTH = symv("OUTH");
 let seg = null; const rows = [];
 const B = 100;
 for (let f = 0; f < 11300; f++) {

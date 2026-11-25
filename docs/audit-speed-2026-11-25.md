@@ -182,3 +182,21 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
 
   The first try (the slow steps only below 4 px) gained almost nothing (2.99 to 2.98): in those
   scenes nearly every particle is 16-64+ px from home. Leftover check: 0-1 bytes.
+
+- **D, done (2026-11-25).** The free-particle fast path:
+  - velocity every 4th frame (decisions.md 12);
+  - d = 0 away from the ball: p = o, the resting colour, no displacement arithmetic;
+  - v read straight from its arrays.
+
+  Results:
+  - the free scenes run 10-25% faster: wind tunnel 21-25 -> 23-30 frames per 100 fields, orbs
+    26-28 -> 28, greets rain 22-25 -> 25-29;
+  - the whole demo went from 2.79 to 2.73 fields a frame.
+
+  That is less than the estimate. Over the greets, many particles have been pushed by the ball
+  (d not 0), and the pixel and address work remain (profile at k 4600: the position update 15%,
+  the pixel 12%, the address 8%).
+
+  To fit it, two things moved, both free in cycles: the track buffer into the unaligned gap after
+  the track, and the boot's strings onto the buffer's start (the first chunk unpacks over them).
+  The co-processor is full again: its arrays end at &F800.
