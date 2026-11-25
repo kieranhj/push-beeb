@@ -160,20 +160,18 @@ ENDMACRO
 \ particle X's origin: theta = theta0 + ang (idx = theta >> 6, 1024 a turn); r' = RS[r] (the scale);
 \ r' cos, r' sin -> OX/OY (s10.6)
 MACRO ORIGIN base
-    clc
+    ldy GRID_R + base, x : lda RS, y : SETA     ; (C = 0 throughout: every entry is cpx lim : bcc)
     lda GRID_THL + base, x : adc ang : sta tl
     lda GRID_THH + base, x : adc ang + 1
     tay
     lda SINPG, y : sta sinp + 1
     lda COSPG, y : sta cosp + 1
     lda SHL2, y : ldy tl : ora SHR6, y : tay
-    lda (cosp), y : sta bc
     lda (sinp), y : sta bs
-    ldy GRID_R + base, x : lda RS, y : SETA
-    ldy bc : MULY                   ; r x 128 cos -> / 2 = s10.6
-    cmp #&80 : ror a : sta OXH + base, x : ror plo : lda plo : sta OXL + base, x
+    lda (cosp), y : tay : MULY      ; r x 128 cos -> / 2 = s10.6
+    cmp #&80 : ror a : sta OXH + base, x : lda plo : ror a : sta OXL + base, x
     ldy bs : MULY
-    cmp #&80 : ror a : sta OYH + base, x : ror plo : lda plo : sta OYL + base, x
+    cmp #&80 : ror a : sta OYH + base, x : lda plo : ror a : sta OYL + base, x
 ENDMACRO
 
 \ ---- origins due this frame: i = phase, phase + 8, ... below lim ----
@@ -369,12 +367,17 @@ MACRO PASS base, n, lim
 .@  dec DIRTY + base, x
     txa : tay                       ; (the buffer's arrays through bhp, blp, bpp: (zp), Y)
     lda OUTH + base, x : cmp (bhp), y : bne changed
-    cmp #&ff : bne @+ : jmp next
-.@  lda OUTL + base, x : cmp (blp), y : bne changed
-    lda OUTP + base, x : cmp (bpp), y : bne changed
+    cmp #&ff : bne same_c60f
+.jn_c60f
     jmp next
 .changed
-    lda (bhp), y : cmp #&ff : beq drawnew
+    lda (bhp), y : cmp #&ff : bne emit_c60f : bra drawnew
+.same_c60f
+    lda OUTL + base, x : cmp (blp), y : bne old_c60f
+    lda OUTP + base, x : cmp (bpp), y : beq jn_c60f
+.old_c60f                           ; the buffer has OUTH (not &ff): erase it
+    lda OUTH + base, x
+.emit_c60f
     EMITA
     lda (blp), y : EMITA
     lda (bpp), y : ora #&80 : EMITA

@@ -540,9 +540,9 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     lda cxh : beq cxok : cmp #1 : beq cxok
     cmp #&ff : bne dout : lda cxl : cmp #&c0 : bcc dout
 .cxok
-    lda cxl : and #3 : clc : adc #32 : sta bp     ; p + 32
+    lda cxl : and #3 : ora #32 : sta dsv0 + 1 : asl a : inc a : sta dsv1 + 1   ; p + 32, 2(p + 32) + 1
     lda cxl : sta tmp : lda cxh : cmp #&80 : ror a : ror tmp : cmp #&80 : ror a : ror tmp
-    lda tmp : sec : sbc #8 : sta bcb8
+    lda tmp : sec : sbc #8 : sta dsc0 + 1 : sta dsc1 + 1   ; cb - 8
     \ the rows: y = max(cy - r, 0) .. min(cy + r, 255)
     sec : lda cyl : sbc cr : sta yl : lda cyh : sbc #0 : sta yh
     clc : lda cyl : adc cr : sta x1l : lda cyh : adc #0 : sta x1h   ; (x1: the bottom row)
@@ -561,18 +561,21 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     lda bdy : bpl @+ : eor #&ff : inc a
 .@  ora x0l : tay
 .circp
-    lda CIRC, y : sta hw
-    \ the left edge: v0 = p - hw + 32
-    lda bp : sec : sbc hw : tax
+    lda CIRC, y : eor #&ff : sec
+    \ the left edge: v0 = p - hw + 32 (~hw + p + 32 + 1)
+.dsv0 adc #32 : tax
     and #3 : tay : lda LMASK, y : sta blm
-    txa : lsr a : lsr a : clc : adc bcb8 : bpl @+   ; c0
+    txa : lsr a : lsr a : clc
+.dsc0 adc #0 : bpl @+   ; c0
     lda #&ff : sta blm : lda #0                      ; (clipped at the left)
 .@  cmp #80 : bcs next                              ; all right of the screen
     sta bc0
-    \ the right edge: v1 = p + hw + 32
-    lda bp : clc : adc hw : tax
+    \ the right edge: v1 = p + hw + 32 = 2(p + 32) - v0 (~v0 + 2(p + 32) + 1, C = 0)
+    txa : eor #&ff
+.dsv1 adc #65 : tax
     and #3 : tay : lda RMASK, y : sta brm
-    txa : lsr a : lsr a : clc : adc bcb8 : bmi next  ; c1 (all left of the screen)
+    txa : lsr a : lsr a : clc
+.dsc1 adc #0 : bmi next  ; c1 (all left of the screen)
     cmp #80 : bcc @+
     lda #&ff : sta brm : lda #79                     ; (clipped at the right)
 .@  sec : sbc bc0 : sta bnb
