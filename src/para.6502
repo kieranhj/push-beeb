@@ -383,7 +383,7 @@ MACRO PASS base, n, lim
     lda (bpp), y : ora #&80 : EMITA
 .drawnew
     lda OUTH + base, x : sta (bhp), y
-    cmp #&ff : bne @+ : jmp next
+    bmi next                        ; OUTH = &ff (off) is the only value with bit 7 (columns &30-&7F)
 .@
     lda OUTL + base, x : sta (blp), y
     lda OUTP + base, x : sta (bpp), y
@@ -528,8 +528,8 @@ MACRO FPASS base, n, lim
     lda (bpp), y : ora #&80 : EMITA
 .drawnew
     lda OUTH + base, x : sta (bhp), y
-    cmp #&ff : bne @+ : jmp next
-.@  lda OUTL + base, x : sta (blp), y
+    bmi next                        ; (OUTH is &ff (off) or a column &30-&7F: N set = off)
+    lda OUTL + base, x : sta (blp), y
     lda OUTP + base, x : sta (bpp), y
     EMITX OUTH + base
     EMITX OUTL + base
@@ -994,34 +994,39 @@ ENDIF
 .@  ldy exh : lda SHL2, y : ldy exl : ora SHR6, y : cmp #64 : bcc @+ : rts
 .@  sta ax
     lda eyh : sta sy : bpl @+
-    sec : lda #0 : sbc eyl : sta eyl : lda #0 : sbc eyh : sta eyh
-.@  ldy eyh : lda SHL2, y : ldy eyl : ora SHR6, y : cmp #64 : bcc @+ : rts
+    sec : lda #0 : sbc eyl : sta eyl : lda #0 : sbc eyh   ; (|e| hi in A: eyh is not read again)
+.@  tay : lda SHL2, y : ldy eyl : ora SHR6, y : cmp #64 : bcc @+
+.pyfar
+    rts                             ; (also c8 = 0's exit: beq out would cross a page)
 .@  sta ay
     \ c8 = CR[DIST[ay][ax]]
-    ldy ay
-    lda PUSHPG, y : sta plo + 1     ; (plo, phi as a pointer for a moment)
+    tay
+    lda PUSHPG, y : sta pdist + 2   ; (self-modified: DIST's page; PUSH is page-aligned)
     lda PUSHLO, y : ora ax : tay
-    lda #0 : sta plo
-    lda (plo), y : tay : lda CR, y : sta bc   ; c8 + 128
-    cmp #128 : beq out
+.pdist
+    lda PUSH, y : tay : lda CR, y : sta bc   ; c8 + 128
+    cmp #128 : beq pyfar
     \ x: off = ax * c8
+    tay
     lda ax : SETA
-    ldy bc : MULY
+    MULY
+    bit sx : bmi xneg               ; e > 0 (collider to the right): d -= off
     sta phi
-    lda sx : bmi xneg               ; e > 0 (collider to the right): d -= off
     sec : lda dxl : sbc plo : sta dxl : lda dxh : sbc phi : sta dxh : bra ydo
 .xneg
-    clc : lda dxl : adc plo : sta dxl : lda dxh : adc phi : sta dxh
+    tay
+    clc : lda dxl : adc plo : sta dxl : tya : adc dxh : sta dxh
 .ydo
     lda ay : SETA
     ldy bc : MULY
+    bit sy : bmi yneg
     sta phi
-    lda sy : bmi yneg
     sec : lda dyl : sbc plo : sta dyl : lda dyh : sbc phi : sta dyh
 .out
     rts
 .yneg
-    clc : lda dyl : adc plo : sta dyl : lda dyh : adc phi : sta dyh
+    tay
+    clc : lda dyl : adc plo : sta dyl : tya : adc dyh : sta dyh
     rts
 }
 
