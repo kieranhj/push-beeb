@@ -253,3 +253,19 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
     right, straddling pixels included.
   - Triple buffering: no third 20 KB screen fits (main and shadow hold the two), and B measured
     what it would buy (the co-processor never waiting on the host's flip): +0.3%.
+
+- **F, per-scene counts (2026-11-25, KC: "the more realistic particle counts for the heaviest
+  scenes first"; decisions.md 14).** Half of Push's particles in the scenes under 30 frames per
+  100 fields: the morph chain from k 3460, the two credits chains, and the three emitters.
+  - The whole demo went from 2.558 to 2.175 fields a frame. Per 100 fields: the wind tunnel
+    24-26 -> 38-44, the ball's emitter 28-35 -> 47-50, the morph starts 23-26 -> 42-46 (settled
+    37 -> 49-50), the greets rain 26-30 -> 44-50, the credits 25-31 -> 42-50.
+  - Per-shape subsets were tried first: even in every shape, but the rank pairing between shapes
+    sent particles on new paths and the morphs lost Push's swirls (work/compare_counts.png). One
+    subset per chain, even in all its shapes at once, keeps Push's paths exactly; the speed is
+    the same (2.177 vs 2.175).
+  - Still under 45: the wind tunnel (38-44, ~170 particles: ~1200 co-processor cycles each, worth
+    a profile), the morph starts (42-46), and the untouched PUSH logo (32-45) and first spiral
+    with the ball (35-42).
+  - Checked: stuck-pixel check 0 bytes at fields 4000, 6000, 7000, 9720; the morphs against
+    Push's counts side by side (work/sw/compare_counts2.png).

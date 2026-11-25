@@ -544,8 +544,8 @@ MACRO SPAWNAT base
     lda SHL2, y : ldy ephase : ora SHR6, y : tay : lda (sinp), y : sta bc
     lda #120 : SETA : ldy bc : MULY
     cmp #&80 : ror a : sta OXH + base, x : ror plo : lda plo : sta OXL + base, x
-    clc : lda ephase : adc #130 : sta ephase : bcc @+ : inc ephase + 1
-.@  jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : sta tmp   ; 16 rnd px = rnd x 4
+    clc : lda ephase : adc #LO(130 * FTHIN) : sta ephase : lda ephase + 1 : adc #HI(130 * FTHIN) : sta ephase + 1
+    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : sta tmp   ; 16 rnd px = rnd x 4
     sec : lda #LO((-128 * 64) AND &FFFF) : sbc tmp : sta OYL + base, x : lda #HI((-128 * 64) AND &FFFF) : sbc tmp2 : sta OYH + base, x
     jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2
     sec : sbc #LO(1024) : sta VXL + base, x : lda tmp2 : sbc #HI(1024) : sta VXH + base, x
@@ -564,7 +564,7 @@ MACRO SPAWNAT base
     sta VXH + base, x : lda plo : sta VXL + base, x
     ldy bc : MULY : jsr asr3
     sta VYH + base, x : lda plo : sta VYL + base, x
-    clc : lda ephase : adc #LO(2086) : sta ephase : lda ephase + 1 : adc #HI(2086) : sta ephase + 1
+    clc : lda ephase : adc #LO(2086 * FTHIN) : sta ephase : lda ephase + 1 : adc #HI(2086 * FTHIN) : sta ephase + 1
 .done
     \ FPASS steps v every 4th frame: v += (j - 1) 2F, j the frames to its first step, so the force
     \ comes on time (docs/audit-speed-2026-11-25.md D: within ~2.7 px of exact over 6 s)
@@ -1010,10 +1010,11 @@ PHASE4 = (2506 * 130) AND &FFFF     ; config 4 starts at Push's iteration 2506, 
     rts
 .spawn
     jsr spawn1
-    \ timer += the config's ticks between spawns (8.8): 3: 2.5; 4, 6: 50/120
-    ldx #LO(640) : ldy #HI(640)
+    \ timer += the config's ticks between spawns (8.8): 3: 2.5; 4, 6: 50/120; x FTHIN, the emitters
+    \ thinned (decisions.md 14: a spawn of every FTHIN, the phase step x FTHIN, the same pattern)
+    ldx #LO(640 * FTHIN) : ldy #HI(640 * FTHIN)
     lda emitter : cmp #3 : beq @+
-    ldx #LO(107) : ldy #HI(107)
+    ldx #LO(107 * FTHIN) : ldy #HI(107 * FTHIN)
 .@  txa : clc : adc etimer : sta etimer : tya : adc etimer + 1 : sta etimer + 1
     bra loop
 }
@@ -1084,6 +1085,7 @@ PHASE4 = (2506 * 130) AND &FFFF     ; config 4 starts at Push's iteration 2506, 
 ALIGN 256
 INCLUDE "../build/tables_para.6502"
 INCLUDE "../build/track_para.6502"
+INCLUDE "../build/counts.6502"           ; FTHIN (tools/track.py; decisions.md 14)
 \ the track chunk being played: straight after the track (read through tp, so unaligned; not on
 \ the disc), then from the next page the particle state: zeros, not on the disc either (the boot
 \ clears ARRAYS .. ARRAYS_END)

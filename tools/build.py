@@ -1,6 +1,6 @@
 """build.py - the spike's disc: build/push.ssd (!BOOT = the host program, PARA = the co-processor's).
 
-    python tools/build.py
+    python tools/build.py [--counts=push]       # (Push's particle counts: decisions.md 14)
 
 Baron 0.6.0 from $BARON, bin/ or ../linear-roto/bin (as space-trip-beeb).
 """
@@ -27,8 +27,9 @@ def main():
     subprocess.run([sys.executable, 'tools/spike_tables.py', 'build/tables_para.6502', 'build/tables_host.6502'], check=True)
     if not os.path.exists('build/assets_host.6502'):
         subprocess.run([sys.executable, 'tools/assets.py'], check=True)    # (needs work/ref)
-    if not (os.path.exists('build/track_para.6502') and os.path.exists('build/SHAPES')):
-        subprocess.run([sys.executable, 'tools/track.py'], check=True)
+    # the track, every build (2 s): --counts=push builds Push's particle counts (decisions.md 14)
+    subprocess.run([sys.executable, 'tools/track.py'] + [a for a in sys.argv[1:] if a.startswith('--counts=')],
+                   check=True, stdout=subprocess.DEVNULL)
     # the music: the player (beebasm) and the tune split at 16 KB (bank 4, then HAZEL: src/music.asm)
     beebasm = shutil.which('beebasm') or 'D:/beeb/bin/beebasm.exe'
     subprocess.run([beebasm, '-i', 'src/music.asm', '-D', 'VGI_UNROLL=1', '-D', 'VGI_V3=1'], check=True,

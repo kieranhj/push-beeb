@@ -131,6 +131,58 @@ def frames(r):
     return out
 
 
+# ---- per-scene particle counts (docs/decisions.md 14, TAKEN; KC 2026-11-25: "the more realistic
+# particle counts for the heaviest scenes first"). A chain is a shape event that resets or gathers
+# its particles and the morphs that follow it. The chain keeps one subset of its particles through
+# all its shapes, so every kept particle morphs exactly as Push's own: farthest-point sampling in
+# all the chain's shapes at once (a particle's distance from those kept is its least over the
+# shapes, each in units of that shape's spacing), so the subset is even in every shape.
+# Keyed by the chain's first shape event: the fraction kept. --counts=push builds Push's counts.
+THIN = {3: 0.5, 7: 0.5, 8: 0.5}
+
+
+def shape_xy(f):
+    rad, th = f['shape']; a = th / 65536 * 2 * math.pi
+    return np.c_[rad * np.cos(a), rad * np.sin(a)][:f['total']]
+
+
+def joint_subset(Ps, n):
+    def spacing(P):
+        dd = np.hypot(*(P[:, None] - P[None]).transpose(2, 0, 1)); np.fill_diagonal(dd, 1e9)
+        return np.median(dd.min(1))
+    sc = [spacing(P) for P in Ps]
+    dist = lambda i: np.min([np.hypot(*(P - P[i]).T) / s for P, s in zip(Ps, sc)], 0)
+    keep = [0]; d = dist(0)
+    while len(keep) < n:
+        i = int(np.argmax(d)); keep.append(i); d = np.minimum(d, dist(i))
+    return np.array(sorted(keep))
+
+
+def thin(frs, table):
+    ev = [f for f in frs if f['shape'] is not None]
+    chain, chains = None, {}
+    for e, f in enumerate(ev):
+        if f['start'][0] != 0 or chain is None:
+            chain = e
+        chains.setdefault(chain, []).append(e)
+    for c, es in chains.items():
+        if c not in table:
+            continue
+        N = min(ev[e]['total'] for e in es)
+        keep = joint_subset([shape_xy(ev[e])[:N] for e in es], int(round(table[c] * N)))
+        for e in es:
+            f = ev[e]; rad, th = f['shape']
+            f['shape'] = (rad[keep], th[keep]); f['shape_pos'] = f['shape_pos'][keep]
+            f['total_n'] = len(keep)
+    n = None                          # the chain's n on its frames' total
+    for f in frs:
+        if f['shape'] is not None:
+            n = f.get('total_n')
+        if f['total'] and n is not None:
+            f['total'] = n
+    return frs
+
+
 def encode(frs, chunk=0):
     """chunk: restart the deltas every `chunk` frames (each chunk decodes on its own); returns
     (shapes, body) or, with chunk, (shapes, [chunk bodies])"""
@@ -258,6 +310,11 @@ def main():
     opts = {k[2:].split('=')[0]: k.split('=', 1)[1] for k in sys.argv[1:] if k.startswith('--') and '=' in k}
     r = R.load(args[0] if args else 'work/rec')
     frs = frames(r)
+    push = opts.get('counts') == 'push'
+    if not push:
+        frs = thin(frs, THIN)
+    # the emitters' spawn rate (configs 3, 4, 6 are one scene each): every FTHIN-th of Push's
+    open('build/counts.6502', 'w').write(f'FTHIN = {1 if push else 2}' + chr(10))
     sh, body = encode(frs)
     back = decode(sh, body, len(frs))
     bad = 0
