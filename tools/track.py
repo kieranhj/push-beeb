@@ -140,6 +140,18 @@ def frames(r):
         else:
             prev_o = None
         out.append(fr)
+    # a lerp's snap can land on a third palette for a frame where two ends nearly tie (the
+    # opening's black to green went red-magenta at k 66 - KC 2026-11-25: "sometimes the first
+    # frame is red"): a palette held under 3 frames takes the one after it
+    i = 0
+    while i < len(out):
+        j = i
+        while j + 1 < len(out) and out[j + 1]['pal'] == out[i]['pal']:
+            j += 1
+        if 0 < i and j + 1 < len(out) and j - i + 1 < 3 and out[i]['pal'] < len(PALETTES):
+            for f in out[i:j + 1]:
+                f['pal'] = out[j + 1]['pal']
+        i = j + 1
     return out
 
 
