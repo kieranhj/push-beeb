@@ -1,7 +1,9 @@
 // prof_para.mjs - a statistical profile of the co-processor: where its time goes, by source line.
 //
-//   node tools/prof_para.mjs [build/push.ssd] [--samples=40000] [--at=K] [--by=label]
+//   node tools/prof_para.mjs [build/push.ssd] [--samples=40000] [--at=K] [--by=label] [--cpu=host]
 //
+// --cpu=host: the host instead (sections Host and Host2; the music player at &2000-&2BFF, the MOS
+// and its interrupt code at &8000 up, and the rest by region).
 // --at=K: start sampling once the co-processor's track frame (&70) reaches K. --by=label: add up
 // by the nearest label above each line (a routine or a macro's local label) instead of by line.
 //
@@ -17,16 +19,24 @@ const disc = pos[0] || "build/push.ssd";
 const SAMPLES = num(opt.samples, 40000);
 
 const lst = readFileSync("build/push.lst", "utf8").split(/\r?\n/);
-const start = lst.findIndex((l) => l.includes("SECTION Para"));
+const HOST = opt.cpu === "host";
+// the listing lines of the sections profiled (Para, or Host + Host2)
+const secs = HOST ? ["SECTION Host,", "SECTION Host2"] : ["SECTION Para"];
+const body = [];
+for (const name of secs) {
+    const i = lst.findIndex((l) => l.includes(name));
+    const j = lst.findIndex((l, n) => n > i && l.includes("ENDSECTION"));
+    body.push(...lst.slice(i, j < 0 ? undefined : j));
+}
 const lines = [];
-for (const l of lst.slice(start)) {
+for (const l of body) {
     const m = /^\s+([0-9A-F]{4})  ((?:[0-9A-F]{2} )+)\s*(.*)$/.exec(l);
     if (m) lines.push([parseInt(m[1], 16), m[3].trim()]);
 }
 // the labels, for --by=label: each address's nearest label line above it in the listing
 const labels = [];
 { let cur = "?";
-  for (const l of lst.slice(start)) {
+  for (const l of body) {
     const lab = /^\s+([0-9A-F]{4})  \.(\S+)/.exec(l);
     if (lab && !lab[2].startsWith("@")) cur = lab[2];
     const m = /^\s+([0-9A-F]{4})  ((?:[0-9A-F]{2} )+)/.exec(l);
@@ -34,7 +44,9 @@ const labels = [];
   }
   labels.sort((a, b) => a[0] - b[0]); }
 lines.sort((a, b) => a[0] - b[0]);
+const region = (pc) => pc >= 0x8000 ? (pc >= 0xc000 ? "MOS" : "sideways") : pc >= 0x2000 && pc < 0x2c00 ? "music player" : null;
 const lineAt = (pc) => {
+    if (HOST && region(pc)) return region(pc);
     const L = opt.by === "label" ? labels : lines;
     let lo = 0, hi = L.length - 1, r = "?";
     while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m][0] <= pc) { r = L[m][1]; lo = m + 1; } else hi = m - 1; }
@@ -52,7 +64,7 @@ if (opt.at) while ((tube.memory[0x70] | (tube.memory[0x71] << 8)) < num(opt.at, 
 const hist = new Map();
 for (let i = 0; i < SAMPLES; i++) {
     await s.runFor(37 + (i % 13));
-    const k = lineAt(tube.pc);
+    const k = lineAt(HOST ? cpu.pc : tube.pc);
     hist.set(k, (hist.get(k) || 0) + 1);
 }
 [...hist.entries()].sort((a, b) => b[1] - a[1]).slice(0, num(opt.top, 45))

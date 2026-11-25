@@ -168,8 +168,10 @@ for the music, the greets (1 bpp, 10 KB each), text. Co-processor (64 KB): code 
 
 ## Open
 
-- **Speed** (the report): the busy scenes run at 10-20 fps; 400 always-moving free particles at
-  25 Hz is about the limit of both CPUs (co-processor ~650 cycles a particle, host ~160). KC: the
-  particle count, or the frame rate, per scene.
-- The fire spiral's resting particles (decisions.md 7) and the other TAKEN rows 1-10.
+- **Goal (KC 2026-11-25): 25 Hz solid (or thereabouts) with the SOFT bass throughout.** The
+  speed audit (docs/audit-speed-2026-11-25.md) orders the levers: A the fast solid ball on top,
+  E the shorter lerp tail, D the free-particle fast path, C the shapes to host bank 7 then B the
+  co-processor's output queue, F/G per-scene particle counts and ball radius, then the grind.
+- Decision 7 (KC): the fire scene's resting particles dark, dithered down with black. To build.
+- Decision 5 (KC): the SOFT-bass music (96 Hz at a stretch); its timer interrupt to be measured.
 - Real hardware: the boot (OSWORD &42 into banks 4-6, the tune's tail in HAZEL and at &0900).

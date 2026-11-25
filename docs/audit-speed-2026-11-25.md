@@ -1,0 +1,159 @@
+# Speed audit, 2026-11-25: where the cycles go, and what to attack first
+
+KC's goal: **25 Hz solid (or thereabouts) with the SOFT bass throughout.** This audit comes
+before the cycle grind: algorithmic and structural levers first. All figures are jsbeeb main (a
+Master with the 65C102 at 4 MHz) on branch `overnight-track` at the stuck-particle fix. Shares are
+from `tools/prof_para.mjs --by=label` (20,000 samples; `--cpu=host` for the host), and scene
+figures are from `work/sw/scenes.mjs` (the whole demo, 100 track frames a row). Cycle costs per
+particle are derived from these; I didn't cycle-count them, so treat them as ±20%.
+
+## The budget
+
+A 25 Hz frame is 2 fields: **80,000 host cycles and 160,000 co-processor cycles.** The host
+already spends about 7% of that on the MOS interrupt (4%) and the music player (3%). The SOFT
+bass needs a timer interrupt, so it will take more host time; that cost is not measured yet.
+
+## Where the demo is now
+
+| Scene (track frame k) | Frames per 100 fields (50 = 25 Hz) | Speed-up needed | Particles on | Full-path a frame | Co-proc waiting | Host waiting |
+|---|---|---|---|---|---|---|
+| Opening grid (0-900) | 39-49 | 1.0-1.3x | 370-450 | 60-180 | 8-47% | 20-42% |
+| Grid, ball (1000-1500) | 23-30 | 1.7-2.2x | 490 | 220-270 | 17% | 38% |
+| Grid, ball in (1600-2300) | 27-50 | 1.0-1.9x | 475 | 90-230 | 7-35% | 31-46% |
+| Wind tunnel (2500-2800) | 20-23 | 2.2-2.5x | 300-320 free | all | 21% | 45% |
+| Orbs (2900-3400) | 26-50 | 1.0-1.9x | 100-360 free | all | 16% | 53% |
+| Logos (3500-4200) | 21-27 | 1.9-2.4x | 480-490 | 250-290 | 14% | 26% |
+| Greets rain (4400-4700) | 22-25 | 2.0-2.3x | 280-330 free | all | 4% | 60% |
+| Credits (4900-5300) | 25-30 | 1.7-2.0x | 490 | 250-260 | 13% | 27% |
+
+"Full path" is a grid particle whose position was recomputed this frame, because it is moving,
+near the ball, or its origin was just refreshed. The others cost almost nothing.
+
+### What the profiles say
+
+**1. The two CPUs wait for each other.** In every scene with the ball, the co-processor waits
+14-21% of its time on a full FIFO, while the host waits 26-53% on an empty one. The Tube's FIFO
+holds 24 bytes (4 particles). So whenever one CPU is busy with work that doesn't touch the FIFO,
+the other stalls:
+- the host's ball, flip and text block the co-processor;
+- the co-processor's track, refresh, emitter and home-particle checks block the host.
+
+In the greets rain (no ball), the co-processor waits only 4%. It is the whole limit there.
+
+**2. The ball is the host's biggest single cost.** It takes 15-18% of all host time in the ball
+scenes. The ball is a filled circle, not a sprite. Each row's span is worked out from a
+half-width table, with 16-bit clipping per row, and plotted by EOR. Each frame it is drawn twice
+into the buffer: the old disc erased, the new one drawn. At the usual 16 px radius that is about
+**17,000 cycles a disc, ~35,000 a frame**: 44% of a 25 Hz host frame. The co-processor sits
+stalled behind it for most of that time.
+
+**3. A free particle costs ~950 co-processor cycles**, all-in, measured over the greets rain and
+the wind tunnel. Of that:
+- 34-37% is the physics (velocity, drag, position, the push box);
+- 13-15% is the colour and pixel;
+- the rest is the delta against the buffer, plus 6 bytes to the host.
+
+At 330 particles that is 310,000 cycles, against a budget of 160,000.
+
+**4. A moving grid particle costs ~1,000 co-processor cycles** on its full path. The logos and
+credits do 250-290 of them a frame: 260,000-290,000 cycles, against 160,000. On the host, each
+particle that moves costs ~190 cycles to erase and redraw, so the host could take ~360 of them a
+frame if it had nothing else to do.
+
+**5. The origin refresh is never wasted work.** The angle turns in every scene, and the scale
+changes in most. The refresh updates 1/8 of the origins a frame: about 61 origins
+(~15,000 cycles), plus their forced full paths. That 1/8 is also why a fast zoom lags: an origin
+can be up to 8 frames old.
+
+## The options, best first
+
+| # | Lever | Where it helps | Estimated gain | Cost / risk |
+|---|---|---|---|---|
+| A | **A fast, solid ball** (your Q3/Q4). Per-radius span tables (a "sprite" in spans), solid fills (&FF / 0), no per-row clipping arithmetic. It also puts the ball **on top of the particles**. | Every ball scene, both CPUs | Host: ~35,000 → ~8,000 cycles a frame at r 16. The co-processor loses most of its stall. | Small: ~2-4 KB of span tables (host bank 7 or HAZEL) |
+| B | **An output queue on the co-processor.** A byte goes to R1 if R1 has room, else into a RAM ring, which is drained a byte at a time inside the particle loop. The 24-byte FIFO then behaves like a frame-sized one, and the two CPUs overlap fully. | All scenes with the ball; track/refresh moments | Removes most of the 14-21% co-processor wait and much of the host's | Needs ~2 KB of co-processor RAM, which is full (below), so it comes after C |
+| C | **Free co-processor RAM: move the shapes (10 KB) to host bank 7**, sent over the Tube at each shape event (10 in the demo, at cuts). | Makes room for B (and for D's code) | Enabler | Medium: a host-to-co-processor transfer at the cut, during the clearing frames |
+| D | **A free-particle fast path** (your Q6), within Push's motion. See the breakdown below. | Wind tunnel, orbs, greets rain | ~950 → ~550-600 cycles a particle | Small to medium. Velocity at 1/4 rate needs a check against Push (model.py) |
+| E | **A shorter lerp tail** (your Q2). Below ~4 px, decay every 4th frame with 4 frames' worth, and snap home at 2 px instead of 1. At sub-pixel steps most updates don't move the pixel, but they still cost a full path. | Every grid scene (the lerp's tail is most of the moving particles) | Perhaps 30-40% fewer full paths in steady scenes; less after a big push | Small. Scored against Push with model.py for drift |
+| F | **Per-scene particle counts** (your Q1): coarser grids for the squares and circles, larger steps for the spirals, made in track.py from Push's own shapes. | Whichever scene is still short after A-E | Linear: 490 → 330 is ~1.5x on both CPUs | A choreography change per scene: you pick by eye, and each one goes in decisions.md |
+| G | **A smaller ball in the slow scenes** (your Q3) | Ball scenes | After A, ~8% of the host's frame at r 16 shrinks with r² | Choreography; a reserve if A isn't enough |
+
+Then comes **the grind** (beeb-micro-grind) on what's left: PASS, FPASS and the host's loop.
+
+### D, in detail: the extra maths
+
+Push's precision is kept everywhere; what can go is work whose result doesn't change.
+
+- **Most free particles have d = 0.** Only the ball has pushed them. Even so, every frame does
+  `p = o + d`, the decay and snap test, and the colour from |d|. With d = 0, p is just o and the
+  colour is the resting colour: about −100 cycles.
+- **The velocity is updated every frame** (force plus drag), but a particle's velocity changes
+  slowly under Push's force and its 1/512-per-tick drag. Updating 1/4 of the particles each
+  frame, each with 4 frames' worth (staggered like the grid's alternate frames), would leave the
+  position updating every frame, so the motion stays smooth: about −80 cycles. It is checked
+  against Push's recorded particles before keeping it.
+- **A free particle moves almost every frame**, yet the delta first compares the new pixel with
+  its cached column, line and pattern, only to find they changed. Skipping the compare and
+  emitting directly saves about −40 cycles.
+- **The position is stored as s10.6 about the centre**, then converted to the screen's column,
+  sub-pixel and line every frame (adding CX, flipping y). Storing it in screen orientation would
+  save a few of those steps: about −30 cycles.
+
+### RAM (your Q5)
+
+**The co-processor is full.** In use, &0800-&F700 of &F800:
+- code, 8 KB (the unrolled PASS/FPASS);
+- tables, 12 KB (quarter squares, sines, PUSH 4 KB);
+- the track's chunks, 12 KB;
+- the shapes, 10 KB;
+- the particle arrays, 18 KB.
+
+About 300 bytes are free. So the trade of RAM for cycles starts by moving data to the host (C).
+
+**The host has room in sideways RAM:**
+- bank 7: 16 KB, untouched;
+- ~6 KB free in each of banks 5 and 6, after the greets and texts;
+- HAZEL (8 KB), once the last disc access is done; the tune's tail uses 252 bytes of it.
+
+Its main RAM is full: the code, the music at &2000, HOST2 and NIBH, and the two screens.
+
+Once C is done, the freed co-processor RAM buys:
+- the output queue (B);
+- specialised copies of the passes (free particles with d = 0, grid particles at home);
+- if wanted, the track's chunks in host bank 7 as well (another 12 KB).
+
+### Your questions, answered
+
+1. **Fewer particles per scene:** yes, it is F. It's linear on both CPUs, so it's the reliable
+   last step. I'd do it after A-E, so we cut only as much as we must.
+2. **The lerp:** see E. There are two "catch-ups". The return home is Push's own decay, and its
+   tail can end sooner. The origins lag in a fast zoom because of the 1/8 refresh; a faster
+   refresh is affordable only after B/D/E free time.
+3. **Smaller ball:** a reserve (G). Done first, A gets most of the ball's cost back without
+   changing the choreography.
+4. **Sprite or circle:** a filled circle, span by span, with per-row clipping, by EOR, drawn
+   twice a frame. A should replace it with table-driven solid spans.
+5. **RAM:** the co-processor is full; the host's sideways RAM has ~28 KB (above). The trade is
+   C, then B and D.
+6. **Extra maths:** in the free particles (D). The grid's full path is already lean per particle;
+   its waste is particles recomputed for sub-pixel steps (E).
+
+**Ball on top of the particles:** yes. Today it's drawn by EOR, so a particle under it shows as a
+hole. A solid fill (OR to colour 3) drawn last, then erased next frame by clearing to colour 0,
+puts it on top at the same cost. Clearing could leave a gap where a particle sat under the old
+disc. But the collider is about 3x the ball's radius, so anything under the ball has been pushed
+and is moving; it is redrawn on its next update. Over the greets we keep EOR (your decision 8), or
+put the letters back from the map.
+
+## Suggested order
+
+1. **A**: the fast solid ball on top. Measure.
+2. **E**: the shorter lerp tail. Measure, and check it against Push.
+3. **D**: the free-particle fast path. Same checks.
+4. **C, then B**: the shapes to host bank 7, then the output queue. Measure.
+5. **F/G**: per scene, wherever a scene is still under 25 Hz. You choose the counts.
+6. The SOFT bass in (decision 5's goal), and its timer interrupt measured. Then the grind.
+
+**Rough outcome** (estimates): A + B bring the ball scenes up by 1.3-1.5x. D brings the
+free-particle scenes up by ~1.6x. E brings the steady grid scenes up by 1.2-1.4x. Together they
+leave the logos and credits (needing 1.7-2.4x) and the wind tunnel (2.2-2.5x) close to 25 Hz but
+probably short. That is where F (a few scenes at ~350 particles) and the grind come in.
