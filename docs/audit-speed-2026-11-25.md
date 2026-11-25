@@ -225,3 +225,13 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
   - Checked: model.py stepmul against Push (as close or closer); the morphs' pictures match the
     build before (work/compareCM.png); stuck-pixel check 0 bytes at four points.
 
+- **B, measured and reverted (2026-11-25).** The output queue (a 4 KB ring; commit 91f007a,
+  reverted in 2a4dba2) took the co-processor's FIFO wait to 0, but the whole demo moved only from
+  2.592 to 2.585 fields a frame. In the slow scenes the co-processor is the bottleneck; its wait
+  was mostly the flip's rounding to whole fields, and the queue's own cost (about 20 cycles a
+  queued byte, plus its drains) takes the rest. It also needs a throttle: without one, the
+  co-processor ran up to 63 fields ahead, and the picture would trail the music by over a second.
+  - Where the time is now: the host idles 25-45% in the slow scenes, the co-processor ~0-10%.
+    The levers left are less co-processor work per particle (F: counts; the grind) or moving
+    work to the host, where the queue would then earn its place.
+

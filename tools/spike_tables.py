@@ -63,7 +63,8 @@ def main():
     out += eq('PUSH', push)
     out += ['ALIGN 256'] + eq('CRSTEPL', [v & 255 for v in crstep]) + eq('CRSTEPH', [min(255, v >> 8) for v in crstep])
     out += eq('ROTL', [v & 255 for v in rot]) + eq('ROTM', [(v >> 8) & 255 for v in rot]) + eq('ROTH', [v >> 16 for v in rot])
-    out += ['ALIGN 256'] + eq('LEVEL', level)
+    # LEVEL + 64: the fire scene's (decision 7): level 0 (at rest) is 5, colour 1 dithered with black
+    out += ['ALIGN 256'] + eq('LEVEL', level + [20 if v == 0 else v for v in level])
     out += ['.SINPG'] + [f'    EQUB HI(SINT) + {v >> 6}' for v in range(256)]
     out += ['.COSPG'] + [f'    EQUB HI(SINT) + {(v >> 6) + 1}' for v in range(256)]
     out += ['.PUSHPG'] + [f'    EQUB HI(PUSH) + {v >> 2}' for v in range(64)]
@@ -96,9 +97,9 @@ def main():
     def px(k, c):                                # MODE 1: pixel k (0 left) of colour c
         return ((c >> 1) << (7 - k)) | ((c & 1) << (3 - k))
     # levels: colours of (left, right) on line 1; line 2 swaps them (a checker)
-    lv = [(1, 1), (1, 2), (2, 2), (2, 3), (3, 3)]
+    lv = [(1, 1), (1, 2), (2, 2), (2, 3), (3, 3), (0, 1)]    # 5: the fire's resting level (decision 7); line 1 (0, 1): its straddle byte is not empty (the host tests PB1)
     pa1, pb1, pa2, pb2 = [], [], [], []
-    for l in range(5):
+    for l in range(6):
         for xf in range(4):
             for (pa, pb, (cl, cr)) in ((pa1, pb1, lv[l]), (pa2, pb2, lv[l][::-1])):
                 a = px(xf, cl) | (px(xf + 1, cr) if xf < 3 else 0)
@@ -109,8 +110,8 @@ def main():
     out += eq('COLLO', [a & 255 for a in col]) + eq('COLHI', [a >> 8 for a in col])
     out += eq('PA1', pa1) + eq('PB1', pb1) + eq('PA2', pa2) + eq('PB2', pb2)
     mk = lambda k: (1 << (7 - k)) | (1 << (3 - k))     # MODE 1: pixel k's two bits
-    em = [0xFF ^ (mk(xf) | (mk(xf + 1) if xf < 3 else 0)) for _ in range(5) for xf in range(4)]
-    emb = [0xFF ^ mk(0) if xf == 3 else 0xFF for _ in range(5) for xf in range(4)]
+    em = [0xFF ^ (mk(xf) | (mk(xf + 1) if xf < 3 else 0)) for _ in range(6) for xf in range(4)]
+    emb = [0xFF ^ mk(0) if xf == 3 else 0xFF for _ in range(6) for xf in range(4)]
     out += eq('EM', em) + eq('EMB', emb)
     # the ball: CIRC[r * 32 + dy] = the half-width of row dy of a filled circle of radius r (1-31);
     # LMASK[k] / RMASK[k]: MODE 1 colour 3 in pixels k..3 / 0..k of a byte
