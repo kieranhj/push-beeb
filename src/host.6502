@@ -122,16 +122,16 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     RD : tay
     clc : lda ROWLO, y : adc COLLO - &30, x : sta a1
     lda PROWH, y : adc COLHI - &30, x   ; (bit 7: line 2 is the next character row)
-    bpl @+ : jmp wrap
+    bmi wrap
 .@  sta a1 + 1
     RD : bmi erase
-    tay
-    lda (a1) : ora PA1, y : sta (a1)
-    sty pat : ldy #1
-    lda (a1), y : ldy pat : ora PA2, y : ldy #1 : sta (a1), y
-    ldy pat : lda PB1, y : beq particle
+    tax                             ; the pattern in X (the column is dead)
+    lda (a1) : ora PA1, x : sta (a1)
+    ldy #1
+    lda (a1), y : ora PA2, x : sta (a1), y
+    lda PB1, x : beq particle
     ldy #8 : ora (a1), y : sta (a1), y
-    ldy pat : lda PB2, y : ldy #9 : ora (a1), y : sta (a1), y
+    lda PB2, x : ldy #9 : ora (a1), y : sta (a1), y
     jmp particle
 .erase
     and #&7f : tay
@@ -173,24 +173,22 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda PROWH, y : adc COLHI - &30, x   ; (bit 7: line 2 is the next character row)
     bpl @+ : jmp ewrap
 .@  sta a1 + 1
-    RD : and #&7f : tay
-    lda (a1) : eor PA1, y : sta (a1)
-    sty pat : ldy #1
-    lda (a1), y : ldy pat : eor PA2, y : ldy #1 : sta (a1), y
-    ldy pat : lda PB1, y : bne @+ : jmp eparticle
-.@
+    RD : and #&7f : tax             ; the pattern in X (dead after: eparticle and command set X)
+    lda (a1) : eor PA1, x : sta (a1)
+    ldy #1 : lda (a1), y : eor PA2, x : sta (a1), y
+    lda PB1, x : beq eparticle
     ldy #8 : eor (a1), y : sta (a1), y
-    ldy pat : lda PB2, y : ldy #9 : eor (a1), y : sta (a1), y
+    lda PB2, x : iny : eor (a1), y : sta (a1), y
     jmp eparticle
 .ewrap
     and #&7f : sta a1 + 1
     lda a1 : clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
-    RD : and #&7f : tay
-    lda (a1) : eor PA1, y : sta (a1)
-    lda (a2) : eor PA2, y : sta (a2)
-    lda PB1, y : beq @+
-    sty pat : ldy #8 : eor (a1), y : sta (a1), y
-    ldy pat : lda PB2, y : ldy #8 : eor (a2), y : sta (a2), y
+    RD : and #&7f : tax
+    lda (a1) : eor PA1, x : sta (a1)
+    lda (a2) : eor PA2, x : sta (a2)
+    lda PB1, x : beq @+
+    ldy #8 : eor (a1), y : sta (a1), y
+    lda PB2, x : eor (a2), y : sta (a2), y
 .@  jmp eparticle
 
 \ the stream (lever H): column + &30 (&30-&7F), row (0-254), pattern (bit 7: erase); below &30

@@ -252,25 +252,26 @@ MACRO PASS base, n, lim
     \ its frame, by the step class of |d| (docs/audit-speed-2026-11-25.md E; tools/model.py
     \ --decay=steps): under 4 px every 8th frame, under 16 px every 4th, else every 2nd
     ldy DXH + base, x : lda STEPC, y : ldy DYH + base, x : and STEPC, y : sta dcls
-    txa : eor frame : and dcls : bne home   ; not its frame: unchanged since the last
-    jmp fullfar
+    txa : eor frame : and dcls : beq fullfar   ; not its frame: unchanged since the last
 .home
     jmp delta
 
 .fullfar
-    sec
-    bra full2
+    \ known far from the ball: p = o + d, then far (the full path's own copy, without the push)
+    inc mv : bne fullfar_mv : inc mv + 1         ; (measurement: the full path's count)
+.fullfar_mv
+    lda DXL + base, x : sta dxl : lda DXH + base, x : sta dxh
+    lda DYL + base, x : sta dyl : lda DYH + base, x : sta dyh
+    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
+    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
+    jmp far
 .full
-    clc
-.full2
-    php                             ; C: known far from the ball
     inc mv : bne @+ : inc mv + 1         ; (measurement: the full path's count)
 .@
     lda DXL + base, x : sta dxl : lda DXH + base, x : sta dxh
     lda DYL + base, x : sta dyl : lda DYH + base, x : sta dyh
     clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
     clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
-    plp : bcs far
     lda pxh : sec : sbc bx0 : cmp bxw : bcs far
     lda pyh : sec : sbc by0 : cmp byw : bcs far
     sec : lda bxl : sbc pxl : sta exl : lda bxh : sbc pxh : sta exh
@@ -360,7 +361,8 @@ MACRO PASS base, n, lim
 .off
     lda OUTH + base, x : cmp #&ff : beq delta   ; already off: OUTH is &ff, nothing to store
     lda #2 : sta DIRTY + base, x
-.@  lda #&ff : sta OUTH + base, x
+    lda #&ff : sta OUTH + base, x
+.@                                  ; (from the beq: OUTH is &ff already)
 .delta
     lda DIRTY + base, x : bne @+ : jmp next    ; both buffers have it
 .@  dec DIRTY + base, x
