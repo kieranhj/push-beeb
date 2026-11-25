@@ -330,7 +330,8 @@ MACRO PASS base, n, lim
 
     \ the pixel: X = p + CX (col = hi, x mod 4 = lo >> 6); y from CY - p
 .pixel
-    clc : lda pxl : adc #LO(CX) : sta pxl : lda pxh : adc #HI(CX)
+    ASSERT LO(CX) = 0                ; pxl + 0 with C clear: pxl and C unchanged
+    clc : lda pxh : adc #HI(CX)
     cmp #80 : bcc @+ : jmp off      ; off the left (negative) or right
 .@
     adc #&30 : sta colb             ; (C clear) column + &30: the stream's first byte
@@ -418,10 +419,10 @@ MACRO FPASS base, n, lim
     sec : lda vyl : sbc tmp : sta VYL + base, x : lda vyh : sbc tmp2 : sta VYH + base, x
 .moved
     \ o += v >> 5 (2 ticks of v / 64: v is 1/4096 px, o 1/64)
-    ldy VXH + base, x : lda SHL3, y : ldy VXL + base, x : ora SHR5, y : clc : adc OXL + base, x : sta OXL + base, x
-    ldy VXH + base, x : lda ASR5, y : adc OXH + base, x : sta OXH + base, x
-    ldy VYH + base, x : lda SHL3, y : ldy VYL + base, x : ora SHR5, y : clc : adc OYL + base, x : sta OYL + base, x
-    ldy VYH + base, x : lda ASR5, y : adc OYH + base, x : sta OYH + base, x
+    ldy VXL + base, x : lda SHR5, y : ldy VXH + base, x : ora SHL3, y : clc : adc OXL + base, x : sta OXL + base, x
+    lda ASR5, y : adc OXH + base, x : sta OXH + base, x
+    ldy VYL + base, x : lda SHR5, y : ldy VYH + base, x : ora SHL3, y : clc : adc OYL + base, x : sta OYL + base, x
+    lda ASR5, y : adc OYH + base, x : sta OYH + base, x
     \ d = 0 and away from the ball (most of them): p = o, at rest's colour
     lda DXL + base, x : ora DXH + base, x : ora DYL + base, x : ora DYH + base, x : bne slow
     lda OXH + base, x : sta pxh : sec : sbc bx0 : cmp bxw : bcs quick
