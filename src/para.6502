@@ -70,6 +70,7 @@ adv = &94                   ; track frames since the last drawn one (1, more whe
 fx8 = &96 : fy8 = &98       ; 8F (4 frames' force), 2 bytes each
 fh = &A0 : fl = &A2         ; the decay's multiply tables (DFHi, DFLi: lo bytes 0)
 rofs = &A4                  ; LEVEL's half: 0, or 64 in the fire scene (level 0 dark: decision 7)
+ending = &A6                ; the end's frames left: nothing on screen, then the loop (0: playing)
 dcls = &95                  ; a particle's step class: 1, 3 or 7 (updated every 2nd, 4th, 8th frame)
 dA = &62                    ; 3 bytes: the angle a frame
 shape = &65 : skind = &66 : spx = &67 : spy = &69   ; a pending shape event (spx, spy 2 bytes)
@@ -648,7 +649,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
     stz live : stz clearing : stz glive : stz text : stz emitter : lda #&ac : sta seed : lda #&e1 : sta seed + 1
     lda #240 : sta flim0 : lda #FPOOL - 240 : sta flim1
     stz chunkno : stz fleft : stz collr : stz debt : stz skipping : stz tframe : stz tframe + 1
-    lda #1 : sta adv
+    lda #1 : sta adv : stz ending
 
 .frame_loop
     \ time: the host sends the fields its last frame took (R1, host to parasite); every 2 fields
@@ -737,7 +738,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
 {
     lda fleft : bne parse
     lda chunkno : cmp #TRACK_NCHUNKS : bcc unpack
-    jmp restart_all                 ; the end: from the top
+    jmp theend                      ; the end: both buffers cleared, then from the top
 .unpack
     asl a : tax
     lda track_chunks, x : sta zxsrc : lda track_chunks + 1, x : sta zxsrc + 1
@@ -812,6 +813,18 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
     SHAPEPASS 0, lim0
     SHAPEPASS 240, lim1
     lda #2 : sta gridlive
+    jmp shaped
+\ the track's end (its palette faded to black): four frames with nothing in them - the engine
+\ takes the particles off both buffers, the host the text and the ball - then the loop
+.theend
+    lda ending : bne endcount
+    lda #4 : sta ending
+.endcount
+    dec ending : bne endhold
+    jmp restart_all
+.endhold
+    stz mode : stz text : stz ballr : stz total : stz total + 1 : stz lim0 : stz lim1
+    stz emitter : stz expn : stz rot
 .shaped
     \ the host: the palette when it changes, the ball every frame (not for a skipped frame)
     lda skipping : beq @+ : rts

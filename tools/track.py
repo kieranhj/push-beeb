@@ -55,10 +55,23 @@ def rgb(v):
     return np.array([v & 255, (v >> 8) & 255, (v >> 16) & 255], float)
 
 
-def palette_id(name, lerped):
+# the end's fade to black (Push lerps red-magenta down to black): steps of the stock palette, the
+# brightest colours going first (host.6502 PALC 6-9), chosen by how far the lerp has gone
+# (decisions.md 18: the end only - decision 1's snap stays for Push's two other fades to black, at
+# k 1566 and 4260; FADE_FROM = 0 steps those too)
+FADE = {'seq_palette_red_magenta_ramp': [(0.85, 6), (0.65, 7), (0.45, 8), (0.25, 9)]}
+FADE_FROM = 5500
+
+
+def palette_id(name, lerped, fade=True):
     if name != 'seq_palette_lerped':
         return PALETTES.index(name)
     got = np.array([rgb(int(v)) for v in lerped[1:15]])
+    for p, steps in FADE.items() if fade else ():   # a fade: got = t x the palette (t < 1)
+        src = np.array([rgb(v) for v in PAL_RGB[p]], float)
+        t = (got * src).sum() / (src * src).sum()
+        if t < 0.95 and ((got - t * src) ** 2).sum() < 0.02 * (src * src).sum():
+            return next((i for lim, i in steps if t >= lim), 0)
     errs = [((got - np.array([rgb(v) for v in PAL_RGB[p]])) ** 2).sum() for p in PALETTES]
     return int(np.argmin(errs))
 
@@ -95,7 +108,7 @@ def frames(r):
         fr = dict(k=k, field=f, mode=mode, rot=rot, exp=exp_,
                   ball=(q(b[1]), q(b[2])), ballr=int(round(b[7] * 8)),
                   coll=(q(c[0]), q(c[1])), collr=int(round(c[2] * 4)),
-                  pal=palette_id(sym.get(int(r['pal_p'][f]), '?'), r['lerped'][f]),
+                  pal=palette_id(sym.get(int(r['pal_p'][f]), '?'), r['lerped'][f], k >= FADE_FROM),
                   text=int(r['text'][f][0]) if mode & MODE_TEXT else 0,
                   texty=int(round(r['text'][f][2] / FP)) if mode & MODE_TEXT else 0,
                   emitter=emitter if mode & MODE_FREE else 0,
@@ -185,6 +198,11 @@ THIN = {7: 0.35, 8: 0.5}
 EMIT = {3: 0.45, 4: 0.5, 6: 0.38}     # the emitters (configs): the fraction of Push's spawns kept
 BALL = 0.8                           # the drawn ball's radius x this (decisions.md 15)
 COLL = 0.8                           # the collider's (its push) radius x this (decisions.md 16)
+# shape events drawn smaller than Push's (decisions.md 17; KC: "make the first grid smaller, same
+# number of particles just a bit tighter spacing ... wherever that same grid is reused"; "the final
+# scale on kieran, rhino and the revision logo a bit smaller so the particles are closer together")
+SCALE = {0: 0.85, 3: 0.85,           # the opening grid (make_circle) and its return
+         7: 0.85, 8: 0.85, 9: 0.85}  # the credits: Kieran, Rhino, the Revision logo
 
 
 def shape_xy(f):
@@ -212,13 +230,17 @@ def thin(frs, table):
         z = (rad * np.exp(1j * th / 65536 * TAU))[:N]; g = full[:N, 0] + 1j * full[:N, 1]
         c = (z * np.conj(g)).sum() / (abs(g) ** 2).sum()
         assert np.percentile(abs(z - c * g), 99) < 1.5, f'shape event {e} is not the call COARSE names'
-        zc = c * (coarse[:, 0] + 1j * coarse[:, 1])
+        zc = c * SCALE.get(e, 1) * (coarse[:, 0] + 1j * coarse[:, 1])
         f['shape'] = (np.round(abs(zc)).astype(int), np.round(np.angle(zc) / TAU * 65536).astype(int) & 0xFFFF)
         f['total_n'] = len(coarse)
     for e, n in LOGO.items():
         f = ev[e]; rad, th = f['shape']
         keep = joint_subset([shape_xy(f)], n)
         f['shape'] = (rad[keep], th[keep]); f['total_n'] = n
+    for e, k in SCALE.items():
+        if e not in COARSE:
+            f = ev[e]; rad, th = f['shape']
+            f['shape'] = (np.round(rad * k).astype(int), th)
     chain, chains = None, {}
     for e, f in enumerate(ev):
         if f['start'][0] != 0 or chain is None:
@@ -402,7 +424,7 @@ def main():
     print(f'{len(frs)} frames; shapes {sh[0]} ({len(sh)} bytes), stream {len(body)} bytes '
           f'({len(body) / len(frs):.2f} a frame); round trip: {bad} fields off')
     import collections
-    print('palettes:', collections.Counter(PALETTES[f['pal']].replace('seq_palette_', '') for f in frs))
+    print('palettes:', collections.Counter((PALETTES[f['pal']] if f['pal'] < len(PALETTES) else f'fade{f["pal"]}').replace('seq_palette_', '') for f in frs))
 
 
 if __name__ == '__main__':
