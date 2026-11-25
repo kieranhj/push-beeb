@@ -575,8 +575,9 @@ MACRO SPAWNAT base
 }
 ENDMACRO
 
-SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
-\ !BOOT (*RUN: no &FFFF prefix, so it loads and runs here). The OS is still up: MODE 1 and
+SECTION Para, org = &0800, cmos = 1, filename = "PARA"
+\ PARA (*RUN by !BOOT, host.6502, once it has found the co-processor: no &FFFF prefix, so it
+\ loads and runs here). The OS is still up: MODE 1 and
 \ the palette through it, *LOAD HOST into the host, WRCHV there pointed at HOST, one
 \ character to enter it; then bare metal both sides after the &A5 handshake on R4.
 .start
