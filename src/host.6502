@@ -134,13 +134,13 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda PB2, x : ldy #9 : ora (a1), y : sta (a1), y
     jmp particle
 .erase
-    and #&7f : tay
-    lda (a1) : and EM, y : sta (a1)
-    sty pat : ldy #1
-    lda (a1), y : ldy pat : and EM, y : ldy #1 : sta (a1), y
-    ldy pat : lda EMB, y : cmp #&ff : bne @+ : jmp particle
+    and #&7f : tax                  ; (X: the pattern - dead at particle and every command)
+    lda (a1) : and EM, x : sta (a1)
+    ldy #1
+    lda (a1), y : and EM, x : sta (a1), y
+    lda EMB, x : cmp #&ff : bne @+ : jmp particle
 .@  ldy #8 : and (a1), y : sta (a1), y
-    ldy pat : lda EMB, y : ldy #9 : and (a1), y : sta (a1), y
+    lda EMB, x : iny : and (a1), y : sta (a1), y
     jmp particle
 .wrap
     \ line 2 is the next character row: a2 = a1 + 633

@@ -134,12 +134,12 @@ ENDMACRO
 MACRO DMUL lo, hi
 {
     lda hi : bpl pos
-    sec : lda #0 : sbc lo : sta lo : lda #0 : sbc hi : sta hi
-    ldy lo : lda (fh), y : ldy hi : clc : adc (fl), y : sta lo : lda (fh), y : adc #0 : sta hi
-    sec : lda #0 : sbc lo : sta lo : lda #0 : sbc hi : sta hi
+    sec : lda #0 : sbc lo : tay : lda #0 : sbc hi : sta hi   ; |d| = hi:Y (C clear: hi was negative)
+    lda (fh), y : ldy hi : adc (fl), y : eor #&ff : sta lo : lda (fh), y : adc #0 : eor #&ff : sta hi
+    inc lo : bne done : inc hi      ; -(|d| x DF / 256) = ~r + 1
     bra done
 .pos
-    ldy lo : lda (fh), y : ldy hi : clc : adc (fl), y : sta lo : lda (fh), y : adc #0 : sta hi
+    ldy lo : lda (fh), y : ldy hi : adc (fl), y : sta lo : lda (fh), y : adc #0 : sta hi   ; (C clear: dfset's asl/adc and both paths' adc #0 never carry)
 .done
 }
 ENDMACRO
@@ -491,10 +491,13 @@ MACRO FPASS base, n, lim
 .@  tay : lda SHL2, y : ldy pyl : ora SHR6, y
     cmp #255 : bne @+ : jmp off
 .@  sta yb
+    cmp OUTL + base, x : bne fcy_new   ; y moved (the common case)
     ldy pxl : lda SHR6, y : ora lvl : sta xf
-    lda colb : cmp OUTH + base, x : bne addr
-    lda yb : cmp OUTL + base, x : bne addr
-    lda xf : cmp OUTP + base, x : beq delta
+    cmp OUTP + base, x : bne addr
+    lda colb : cmp OUTH + base, x : beq delta
+    bra addr
+.fcy_new
+    ldy pxl : lda SHR6, y : ora lvl : sta xf
 .addr
     lda #1 : sta DIRTY + base, x    ; (2, less this frame's buffer: delta's dec done here)
     lda colb : sta OUTH + base, x : lda yb : sta OUTL + base, x
@@ -906,19 +909,24 @@ ENDIF
     rts
 }
 
-\ RS[r] = round(r * s), clamped to 255: a running sum, no multiplies
-.build_rs
-{
-    stz tmp : lda #&80 : sta tmp2 : stz tmp3     ; 0.5 (rounding), 8.16 in tmp3.tmp2.tmp
-    ldx #0
-.loop
-    lda tmp3 : sta RS, x            ; the integer part
-    clc : lda tmp : adc sc0 : sta tmp : lda tmp2 : adc sc1 : sta tmp2 : lda tmp3 : adc sc2 : sta tmp3
-    bcs clampall                    ; r x s past 255
-    inx : bne loop
+\ RS[r] = round(r * s), clamped to 255: a running sum, no multiplies. The loop comes first (one
+\ page): build_rs, below it, writes the scale into its ADCs and enters it; Y is the integer part
+.rsloop
+    lda tmp
+.rsa0 adc #0 : sta tmp : lda tmp2             ; adc #sc0 (written by build_rs)
+.rsa1 adc #0 : sta tmp2 : tya                 ; adc #sc1
+.rsa2 adc #0 : tay                            ; adc #sc2
+    bcs rsclamp                     ; r x s past 255 (not taken: C = 0 for the next add)
+    sta RS, x                       ; the integer part
+    inx : bne rsloop
     rts
-.clampall
-    inx : beq @+
+.build_rs
+    stz tmp : lda #&80 : sta tmp2 : stz RS     ; 0.5 (rounding), 8.16 in Y.tmp2.tmp; RS[0] = 0
+    lda sc0 : sta rsa0 + 1 : lda sc1 : sta rsa1 + 1 : lda sc2 : sta rsa2 + 1
+    ldy #0 : ldx #1 : clc
+    bra rsloop
+.rsclamp
+{
     lda #255
 .l2 sta RS, x : inx : bne l2
 .@  rts
