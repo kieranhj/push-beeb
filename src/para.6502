@@ -401,12 +401,11 @@ MACRO FPASS base, n, lim
     ldx #0
 .particle
     cpx lim : bcc @+ : jmp off
-.@  lda alloff : beq @+ : jmp off
 .@  lda ALIVE + base, x : bne @+ : jmp off
 .@
     \ v at a quarter of the rate (docs/audit-speed-2026-11-25.md D): on its frame ((i + frame)
     \ and 3 = 0) 4 frames' worth, v += 8F, v -= 2 (v >> 7); SPAWNAT's offset keeps the force's timing
-    txa : clc : adc frame : and #3 : bne moved
+    txa : adc frame : and #3 : bne moved   ; (C clear: cpx lim, bcc)
     clc : lda VXL + base, x : adc fx8 : sta vxl : lda VXH + base, x : adc fx8 + 1 : sta vxh
     ldy vxh : lda SHL1, y : ldy vxl : ora SHR7, y : asl a : sta tmp
     ldy vxh : lda ASR7, y : rol a : sta tmp2

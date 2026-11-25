@@ -581,30 +581,33 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     \ the address: ROW[y] + COL[c0]
     ldy by : ldx bc0
     clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
-    lda bnb : bne wide
-    lda blm : and brm : ldy #0 : jsr edge
-    bra next
-.wide
-    lda blm : ldy #0 : jsr edge
+    lda bnb : beq bnarrow
+    lda blm                                          ; the left edge, at a1: colour 3 ORed in, or cleared to 0
+    bit bmode : bpl blclr
+    ora (a1) : sta (a1) : bra bldone
+.blclr
+    eor #&ff : and (a1) : sta (a1)
+.bldone
     lda bnb : dec a : beq last
-    asl a : asl a : sta tmp                          ; the fill's entry: FILLEND - 4 x (bytes)
-    lda #LO(fillend) : sec : sbc tmp : sta fj + 1 : lda #HI(fillend) : sbc #0 : sta fj + 2
+    asl a : asl a : eor #&ff : adc #LO(fillend + 1)  ; the fill's entry: FILLEND - 4 x (bytes) (C = 0: bytes < 64)
+    sta fj + 1                                       ; (its high byte stays HI(fillend): one page)
+    ASSERT HI(fill) = HI(fillend)
     lda bmode
 .fj jsr fillend
 .last
     lda bnb : asl a : asl a : asl a : tay
-    lda brm : jsr edge
+    lda brm                                          ; the right edge, at a1 + 8 x bnb
+    bit bmode : bpl brclr
+    ora (a1), y : sta (a1), y
 .next
     inc by : inc bdy
     dec brows : beq out : jmp row
+.brclr
+    eor #&ff : and (a1), y : sta (a1), y : bra next
+.bnarrow                                             ; one byte: both edges' masks in it
+    lda blm : and brm : sta brm : bra last
 .out
     rts
-\ A = the mask, Y = the byte's offset: colour 3 ORed in, or cleared to 0
-.edge
-    bit bmode : bpl clear
-    ora (a1), y : sta (a1), y : rts
-.clear
-    eor #&ff : and (a1), y : sta (a1), y : rts
 \ the middle bytes (A = &FF or 0): entered at fillend - 4k to store k of them, at 8k .. 8
 .fill
     ldy #128 : sta (a1), y
