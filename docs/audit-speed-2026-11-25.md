@@ -286,3 +286,17 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
   - Seen against Push's counts (work/sw/compare_counts3.png): sparser, the shapes and morph
     paths Push's; the opening grid at 0.42 loses its square lattice (the subset must also suit
     the PUSH logo it morphs into).
+
+- **The shapes made coarser by Push's own routines (2026-11-25, KC: the opening grid must read
+  like a grid; the spiral's gaps irregular).** Subsets of Push's particles lose a lattice's lines
+  and leave gaps along a spiral's arm. Push makes these shapes with routines (make_circle,
+  make_spiral, make_circles, make: particle-grid.asm), and each of the six fits its recorded
+  shape to rounding (99% within 0.8 px) once placed by a similarity, which gives the track's
+  scale and angle; tools/track.py makes them again with coarser parameters (decisions.md 14).
+  - A coarser star or spiral needs its own spacing: the star's rays read as lines only while a
+    ray's points are closer than the rays (16 rays, rings 10.8 px apart), a spiral only while
+    its points along the arm are closer than its arms (5.8 turns at 176 points).
+  - A chain's counts never rise from shape to shape (the co-processor does not start a particle
+    that becomes live at a morph): 177, 176, 176, 168, as Push's own 489, 490, 490, 480 fall.
+  - The demo 2.034 fields a frame (2.031 before); stuck-pixel check 0 bytes at fields 1500,
+    4000, 7000, 9720; work/sw/compare_counts6.png and shapes_coarse.png.

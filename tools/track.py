@@ -116,7 +116,6 @@ def frames(r):
                 th = (np.arctan2(o[:, 1], o[:, 0]) - A) / (2 * math.pi) * 65536 % 65536
                 fr['shape'] = (np.round(rad).astype(int), np.round(th).astype(int) & 0xFFFF)
                 p = r['grid'][f, :fr['total'], 0:2] / FP
-                fr['shape_pos'] = p                                         # (for the check only)
                 # how its particles start: at their origins, all at one point, or where they are
                 if np.median(np.hypot(*(p - o).T)) < 3:
                     fr['start'] = (1, 0, 0)
@@ -132,19 +131,63 @@ def frames(r):
 
 
 # ---- per-scene particle counts (docs/decisions.md 14, TAKEN; KC 2026-11-25: "the more realistic
-# particle counts for the heaviest scenes first"). A chain is a shape event that resets or gathers
-# its particles and the morphs that follow it. The chain keeps one subset of its particles through
-# all its shapes, so every kept particle morphs exactly as Push's own: farthest-point sampling in
-# all the chain's shapes at once (a particle's distance from those kept is its least over the
-# shapes, each in units of that shape's spacing), so the subset is even in every shape.
-# Keyed by the chain's first shape event: the fraction kept. --counts=push builds Push's counts.
-THIN = {0: 0.42, 2: 0.58, 3: 0.38, 7: 0.35, 8: 0.5}
+# particle counts for the heaviest scenes first"; "the opening grid needs to read like a grid ...
+# the spiral has irregular gaps in it? just space them more apart").
+# The shapes Push makes with a routine (particle_grid.asm: make_circle, make_spiral, make_circles,
+# make; sequence-data.asm's calls) are made again by the same routine with coarser parameters at
+# the same size (COARSE), paired index to index as Push's morphs are. Each is placed with the
+# similarity that takes Push's own call onto the recorded shape (checked: within 0.6 px median 0.3).
+# The vertex shapes (the PUSH logo, the credits) keep an even subset: farthest-point sampling,
+# over all a chain's shapes at once where they morph into each other (THIN, by the chain's first
+# shape event), or per shape where a made shape morphs into one (the logo, paired by rank).
+# --counts=push builds Push's counts.
+TAU = 2 * math.pi
+
+
+def make_circle(R, S):           # rows top down, x_offset = circledat's (floor sqrt((R + 0.5)^2 - y^2))
+    pts = []
+    for j in range(2 * R + 1):
+        y = R - j; xo = int(math.sqrt((R + 0.5) ** 2 - y * y))
+        pts += [(-xo * S + i * S, y * S) for i in range(2 * xo + 1)]
+    return np.array(pts, float)
+
+
+def make_spiral(n, da, r0, dr):  # x = r sin a, y = r cos a; a in brads (256 a turn)
+    i = np.arange(n); a = i * da / 256 * TAU; r = r0 + i * dr
+    return np.c_[r * np.sin(a), r * np.cos(a)]
+
+
+def make_circles(n, per, r0, dr):
+    i = np.arange(n); a = (i % per) / per * TAU; r = r0 + (i // per) * dr
+    return np.c_[r * np.sin(a), r * np.cos(a)]
+
+
+def make_grid(W, H, x0, y0, sx, sy):
+    return np.array([(x0 + i * sx, y0 + j * sy) for j in range(H) for i in range(W)], float)
+
+
+# shape event: (Push's call, the coarse call)
+COARSE = {
+    0: (make_circle(12, 12), make_circle(8, 18)),                                 # the opening: 225
+    2: (make_spiral(500, 4, 1, 0.3), make_spiral(290, 4 * 500 / 290, 1, 0.3 * 500 / 290)),
+    3: (make_circle(12, 12), make_circle(7, 144 / 7)),                            # the chain: 177, then 176, 168
+    # the star: its rays read as lines while a ray's points are closer than the rays (Push: 6 px
+    # against 14 at r 60), so fewer rays (16) with their rings closer (10.8 px), out to Push's 112
+    4: (make_circles(490, 26, 4, 6), make_circles(176, 16, 4, 10.8)),
+    # a spiral reads while its points are closer along the arm than the arms are apart: Push's
+    # radius (147.7) in 5.8 turns (Push: 7.7), ~15 px along against ~25 between (the first spiral,
+    # 290 points, keeps Push's turns)
+    5: (make_spiral(490, 4, 1, 0.3), make_spiral(176, 5.8 * 256 / 176, 1, 146.7 / 175)),
+    6: (make_grid(24, 20, -137.5, -104.5, 11, 11), make_grid(14, 12, -137.5, -104.5, 253 / 13, 209 / 11)),
+}
+LOGO = {1: 225}                      # the PUSH logo (vertices) after the coarse opening: n
+THIN = {7: 0.35, 8: 0.5}
 EMIT = {3: 0.45, 4: 0.5, 6: 0.38}     # the emitters (configs): the fraction of Push's spawns kept
 BALL = 0.8                           # the drawn ball's radius x this (the collider, which pushes, is Push's)
 
 
 def shape_xy(f):
-    rad, th = f['shape']; a = th / 65536 * 2 * math.pi
+    rad, th = f['shape']; a = th / 65536 * TAU
     return np.c_[rad * np.cos(a), rad * np.sin(a)][:f['total']]
 
 
@@ -162,6 +205,19 @@ def joint_subset(Ps, n):
 
 def thin(frs, table):
     ev = [f for f in frs if f['shape'] is not None]
+    for e, (full, coarse) in COARSE.items():
+        f = ev[e]; rad, th = f['shape']
+        N = min(f['total'], len(full), len(rad))
+        z = (rad * np.exp(1j * th / 65536 * TAU))[:N]; g = full[:N, 0] + 1j * full[:N, 1]
+        c = (z * np.conj(g)).sum() / (abs(g) ** 2).sum()
+        assert np.percentile(abs(z - c * g), 99) < 1.5, f'shape event {e} is not the call COARSE names'
+        zc = c * (coarse[:, 0] + 1j * coarse[:, 1])
+        f['shape'] = (np.round(abs(zc)).astype(int), np.round(np.angle(zc) / TAU * 65536).astype(int) & 0xFFFF)
+        f['total_n'] = len(coarse)
+    for e, n in LOGO.items():
+        f = ev[e]; rad, th = f['shape']
+        keep = joint_subset([shape_xy(f)], n)
+        f['shape'] = (rad[keep], th[keep]); f['total_n'] = n
     chain, chains = None, {}
     for e, f in enumerate(ev):
         if f['start'][0] != 0 or chain is None:
@@ -174,7 +230,7 @@ def thin(frs, table):
         keep = joint_subset([shape_xy(ev[e])[:N] for e in es], int(round(table[c] * N)))
         for e in es:
             f = ev[e]; rad, th = f['shape']
-            f['shape'] = (rad[keep], th[keep]); f['shape_pos'] = f['shape_pos'][keep]
+            f['shape'] = (rad[keep], th[keep])
             f['total_n'] = len(keep)
     n = None                          # the chain's n on its frames' total
     for f in frs:
