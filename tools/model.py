@@ -28,6 +28,7 @@ import rec as R     # noqa: E402
 
 FP = 65536.0
 SNAP = 1.0      # px: |d| below it snaps home (--snap)
+DF = {n: round(256 * (1 - 1 / 32 - 1 / 128) ** n) for n in (1, 2, 4, 8)}   # n decays as one multiply
 
 
 def decay_step(d, k, n, decay, fixed):
@@ -45,6 +46,19 @@ def decay_step(d, k, n, decay, fixed):
         on4 = ((i ^ k) & 3) == 0
         twice = dec(dec(d))
         return np.where((small & on4)[:, None], twice, np.where((~small & on)[:, None], dec(d), d))
+    if decay == 'stepmul':
+        # as steps, but n decays at once: |d| x DF[n] / 256 (the 6502's tables: tools/spike_tables.py)
+        def decn(x, nn):
+            if not fixed:
+                return x * (1 - (1 - 0.99 ** 4)) ** nn
+            f = DF[nn]; a = np.abs(np.round(x * 64)).astype(np.int64); h = a >> 8; l = a & 255
+            r = ((h * f) >> 8) * 256 + ((h * f) & 255) + ((l * f) >> 8)
+            return np.sign(x) * r / 64
+        m = np.abs(d).max(1)
+        on4 = ((i ^ k) & 3) == 0; on8 = ((i ^ k) & 7) == 0
+        return np.where(((m < 4) & on8)[:, None], decn(d, 4),
+               np.where(((m >= 4) & (m < 16) & on4)[:, None], decn(d, 2),
+               np.where(((m >= 16) & on)[:, None], decn(d, 1), d)))
     if decay == 'steps':
         # larger steps by distance: < 4 px every 8th frame (4 decays), < 16 px every 4th (2), else 2nd
         m = np.abs(d).max(1)

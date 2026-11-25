@@ -212,3 +212,16 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
     check 0 bytes at four points; the boot takes 14.4 s (was ~13: one more 15 KB file).
   - For hardware: bank 7 must be free on the real Master.
 
+- **B deferred; the decay as one multiply instead (2026-11-25).** After A-D the slow scenes'
+  co-processor waited only 1-11% on the FIFO (the host idles 30-48%), so the queue had little to
+  win. A profile at a morph's start (k 3700, 16 frames per 100 fields) showed **40% in `dloop`**:
+  E's made-up decays, repeated up to 8 times. They are now one multiply by 0.9609^n
+  (decisions.md 13; tables DFHi/DFLi, 2 KB of the RAM C freed).
+  - The whole demo went from 2.74 to 2.59 fields a frame.
+  - The morph starts run at 23-26 frames per 100 fields (were 16-19); the logos once settled at
+    36-37 (31-33); the credits at 30 (23); the grid with the ball at k 1000-1100 at 32 (26-27).
+  - At k 3700 the decay is now ~4-7%, and the co-processor waits 13.5% on the FIFO: B is worth
+    doing again, next.
+  - Checked: model.py stepmul against Push (as close or closer); the morphs' pictures match the
+    build before (work/compareCM.png); stuck-pixel check 0 bytes at four points.
+

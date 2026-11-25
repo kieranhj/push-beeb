@@ -77,6 +77,12 @@ def main():
     out += eq('ASR7', [((v - 256 if v > 127 else v) >> 7) & 255 for v in range(256)])
     # STEPC[hi byte of d]: the lerp's step class mask (|d| < 4 px: 7, every 8th frame; < 16 px: 3; else 1)
     out += eq('STEPC', [7 if v in (0, 255) else 3 if (1 <= v <= 3 or 252 <= v <= 254) else 1 for v in range(256)])
+    # DFHi/DFLi[v] = v x DF / 256, hi and lo bytes, DF = 256 x 0.9609^(2^i): 2^i decays as one
+    # multiply (|d| = H:L: lo = DFH[L] + DFL[H], hi = DFH[H] + carry; tools/model.py --decay=stepmul)
+    out += ['ALIGN 256']
+    for i in range(4):
+        f = round(256 * (1 - 1 / 32 - 1 / 128) ** (1 << i))
+        out += eq(f'DFH{i}', [(v * f) >> 8 for v in range(256)]) + eq(f'DFL{i}', [(v * f) & 255 for v in range(256)])
     prow = [0x3000 + (y >> 3) * 640 + (y & 7) for y in range(256)]
     out += ['ALIGN 256'] + eq('PROWL', [a & 255 for a in prow]) + eq('PROWH', [(a >> 8) | (0x80 if (y & 7) == 7 else 0) for y, a in enumerate(prow)])
     out += eq('PCOLL', [(c * 8) & 255 for c in range(80)]) + eq('PCOLH', [(c * 8) >> 8 for c in range(80)])

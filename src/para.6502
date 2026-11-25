@@ -67,6 +67,7 @@ flags = &5D : gridlive = &5E : alloff = &5F : palsent = &60
 dn = &61                    ; decays to do this update (the step's, times adv)
 adv = &94                   ; track frames since the last drawn one (1, more when the time lock skips)
 fx8 = &96 : fy8 = &98       ; 8F (4 frames' force), 2 bytes each
+fh = &A0 : fl = &A2         ; the decay's multiply tables (DFHi, DFLi: lo bytes 0)
 dcls = &95                  ; a particle's step class: 1, 3 or 7 (updated every 2nd, 4th, 8th frame)
 dA = &62                    ; 3 bytes: the angle a frame
 shape = &65 : skind = &66 : spx = &67 : spy = &69   ; a pending shape event (spx, spy 2 bytes)
@@ -125,6 +126,19 @@ MACRO DECAY lo, hi, plo_, phi_
     ldy hi : lda ASR5, y : adc ASR7, y : sta phi
     sec : lda lo : sbc plo : sta lo : lda hi : sbc phi : sta hi
     sec : lda plo_ : sbc plo : sta plo_ : lda phi_ : sbc phi : sta phi_
+ENDMACRO
+\ |d| x DF / 256, signed (DF through fh, fl: n decays at once)
+MACRO DMUL lo, hi
+{
+    lda hi : bpl pos
+    sec : lda #0 : sbc lo : sta lo : lda #0 : sbc hi : sta hi
+    ldy lo : lda (fh), y : ldy hi : clc : adc (fl), y : sta lo : lda (fh), y : adc #0 : sta hi
+    sec : lda #0 : sbc lo : sta lo : lda #0 : sbc hi : sta hi
+    bra done
+.pos
+    ldy lo : lda (fh), y : ldy hi : clc : adc (fl), y : sta lo : lda (fh), y : adc #0 : sta hi
+.done
+}
 ENDMACRO
 \ |d| < 2 px on this axis: 0 (tools/model.py --snap=2)
 MACRO SNAPAXIS lo, hi
@@ -265,20 +279,24 @@ MACRO PASS base, n, lim
     lda pxh : sta PXH + base, x : lda pyh : sta PYH + base, x
     stz lvl : jmp pixel
 .@
-    \ decay on its frame: d -= d/32 + d/128 (2 frames of Push's 0.99^2), p with it; a step class
-    \ of 2^n frames decays 2^(n-1) times, and again for each track frame the time lock skipped
+    \ decay on its frame: d x 0.9609 (d -= d/32 + d/128: 2 frames of Push's 0.99^2); a step class
+    \ of 2^n frames decays 2^(n-1) times, and again for each track frame the time lock skipped,
+    \ as one multiply by 0.9609^(2^i) (DFHi/DFLi), then p = o + d
     ldy dxh : lda STEPC, y : ldy dyh : and STEPC, y : sta dcls
-    txa : eor frame : and dcls : beq @+ : jmp decayed
-.@  lda dcls : lsr a : inc a                    ; 1, 2, 4
-    ldy adv : cpy #2 : bcc @+ : asl a           ; (behind: twice; the cap below)
-    cpy #3 : bcc @+ : asl a
-.@  cmp #9 : bcc @+ : lda #8
-.@  sta dn
-.dloop
-    DECAY dxl, dxh, pxl, pxh
-    DECAY dyl, dyh, pyl, pyh
-    dec dn : beq @+ : jmp dloop
-.@
+    txa : eor frame : and dcls : beq ours : jmp decayed
+.ours
+    lda dcls : lsr a : cmp #3 : bcc dfi : lda #2  ; i = 0, 1, 2 (1, 2, 4 decays)
+.dfi
+    ldy adv : cpy #2 : bcc dfset : inc a        ; (behind: twice, four times; at most 8)
+    cpy #3 : bcc dfcap : inc a
+.dfcap
+    cmp #4 : bcc dfset : lda #3
+.dfset
+    asl a : adc #HI(DFH0) : sta fh + 1 : inc a : sta fl + 1
+    DMUL dxl, dxh
+    DMUL dyl, dyh
+    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
+    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
     \ under 2 px it snaps home (and p = o)
     lda dxh : ora dyh : beq small
     cmp #&ff : bne keep
@@ -608,6 +626,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
 .@  sta (apt), y : iny : bne @-
     inc apt + 1 : ldx apt + 1 : cpx #HI(ARRAYS_END) : bne @-
     lda #HI(T1LO) : sta t1lo + 1
+    stz fh : stz fl
     lda #HI(T1HI) : sta t1hi + 1
     lda #HI(T3LO) : sta t3lo + 1
     lda #HI(T3HI) : sta t3hi + 1
