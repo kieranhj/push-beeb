@@ -114,9 +114,12 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .particle
     RD
     cmp #&30 : bcs @+ : jmp command ; below &30: a command (no screen address is)
-.@  bpl @+ : jmp wrap
+.@  tax                             ; column + &30, then the row: the address (lever H)
+    RD : tay
+    clc : lda ROWLO, y : adc COLLO - &30, x : sta a1
+    lda PROWH, y : adc COLHI - &30, x   ; (bit 7: line 2 is the next character row)
+    bpl @+ : jmp wrap
 .@  sta a1 + 1
-    RD : sta a1
     RD : bmi erase
     tay
     lda (a1) : ora PA1, y : sta (a1)
@@ -125,7 +128,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     ldy pat : lda PB1, y : beq particle
     ldy #8 : ora (a1), y : sta (a1), y
     ldy pat : lda PB2, y : ldy #9 : ora (a1), y : sta (a1), y
-    bra particle
+    jmp particle
 .erase
     and #&7f : tay
     lda (a1) : and EM, y : sta (a1)
@@ -138,8 +141,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .wrap
     \ line 2 is the next character row: a2 = a1 + 633
     and #&7f : sta a1 + 1
-    RD : sta a1
-    clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
+    lda a1 : clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
     RD : bmi werase
     tay
     lda (a1) : ora PA1, y : sta (a1)
@@ -161,21 +163,24 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .eparticle
     RD
     cmp #&30 : bcs @+ : jmp command
-.@  bpl @+ : jmp ewrap
+.@  tax                             ; column + &30, then the row: the address (lever H)
+    RD : tay
+    clc : lda ROWLO, y : adc COLLO - &30, x : sta a1
+    lda PROWH, y : adc COLHI - &30, x   ; (bit 7: line 2 is the next character row)
+    bpl @+ : jmp ewrap
 .@  sta a1 + 1
-    RD : sta a1
     RD : and #&7f : tay
     lda (a1) : eor PA1, y : sta (a1)
     sty pat : ldy #1
     lda (a1), y : ldy pat : eor PA2, y : ldy #1 : sta (a1), y
-    ldy pat : lda PB1, y : beq eparticle
+    ldy pat : lda PB1, y : bne @+ : jmp eparticle
+.@
     ldy #8 : eor (a1), y : sta (a1), y
     ldy pat : lda PB2, y : ldy #9 : eor (a1), y : sta (a1), y
-    bra eparticle
+    jmp eparticle
 .ewrap
     and #&7f : sta a1 + 1
-    RD : sta a1
-    clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
+    lda a1 : clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
     RD : and #&7f : tay
     lda (a1) : eor PA1, y : sta (a1)
     lda (a2) : eor PA2, y : sta (a2)
@@ -184,6 +189,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     ldy pat : lda PB2, y : ldy #8 : eor (a2), y : sta (a2), y
 .@  jmp eparticle
 
+\ the stream (lever H): column + &30 (&30-&7F), row (0-254), pattern (bit 7: erase); below &30
 \ ---- commands: &00 end of frame, &01 id palette, &02 xl xh yl yh r the ball, &03 g greets,
 \ &04 id ny text (ny = -y), &05 n shape ----
 .command

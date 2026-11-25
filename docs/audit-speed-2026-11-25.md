@@ -235,3 +235,21 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
     The levers left are less co-processor work per particle (F: counts; the grind) or moving
     work to the host, where the queue would then earn its place.
 
+
+- **H, the screen address on the host (2026-11-25, KC: "do 2 first").** The stream's three bytes
+  a pixel are now column + &30 (&30-&7F, so the commands below &30 still tell themselves apart),
+  row and pattern; the host makes the address (ROWLO + COLLO, PROWH + COLHI, PROWH being ROWHI
+  with bit 7 for a pixel that straddles a character row). The co-processor drops the address
+  sum and the LCOL/LY compare (the column and row are now what it keeps and compares); the host
+  pays about 20 cycles an output.
+  - The whole demo went from 2.592 to 2.558 fields a frame (1.3%); the slow scenes gain 1-5
+    frames per 100 fields (the wind tunnel at k 2500-2800 50/49/47/58 -> 52/52/48/63; the morph
+    starts 45-51 -> 46-53).
+  - The host's idle fell 10-13 points (to 7-26% in the slow scenes); the co-processor's wait rose
+    1-2 points, so the host is close to being the limit in places.
+  - Host memory: the unused NEXTLO/NEXTHI (512 bytes) went, PROWH (256) came; HOST ends at &1E08.
+    Co-processor: PROWL/H and PCOLL/H (672 bytes) and the LCOL/LY arrays (1 KB) are free.
+  - Checked: stuck-pixel check 0 bytes at k 1500, 4000, 4600, 9720; pictures at k 2400 and 4100
+    right, straddling pixels included.
+  - Triple buffering: no third 20 KB screen fits (main and shadow hold the two), and B measured
+    what it would buy (the co-processor never waiting on the host's flip): +0.3%.

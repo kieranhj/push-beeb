@@ -327,8 +327,8 @@ MACRO PASS base, n, lim
     clc : lda pxl : adc #LO(CX) : sta pxl : lda pxh : adc #HI(CX)
     cmp #80 : bcc @+ : jmp off      ; off the left (negative) or right
 .@
-    sta colb
-    cmp #79 : bne @+
+    adc #&30 : sta colb             ; (C clear) column + &30: the stream's first byte
+    cmp #&30 + 79 : bne @+
     lda pxl : cmp #&c0 : bcc @+ : jmp off   ; x = 319: the second pixel is off-screen
 .@
     sec : lda #LO(CY) : sbc pyl : sta pyl : lda #HI(CY) : sbc pyh
@@ -337,18 +337,15 @@ MACRO PASS base, n, lim
     cmp #255 : bne @+ : jmp off     ; the second line is off-screen
 .@  sta yb
     ldy pxl : lda SHR6, y : ora lvl : sta xf
-    \ unchanged pixel and colour: the address is too
-    lda OUTH + base, x : cmp #&ff : beq addr
-    lda colb : cmp LCOL + base, x : bne addr
-    lda yb : cmp LY + base, x : bne addr
+    \ unchanged pixel and colour: nothing to send (OUTH = &ff: off, never a column)
+    lda colb : cmp OUTH + base, x : bne addr
+    lda yb : cmp OUTL + base, x : bne addr
     lda xf : cmp OUTP + base, x : beq delta
 .addr
     lda #2 : sta DIRTY + base, x    ; both buffers need it
-    \ the address: ROW[y] + COL[col] (PROWH's bit 7: y mod 8 = 7, line 2 is the next character row)
-    lda colb : sta LCOL + base, x : lda yb : sta LY + base, x
+    \ the stream is column + &30, row, pattern: the host makes the screen address (lever H)
+    lda colb : sta OUTH + base, x : lda yb : sta OUTL + base, x
     lda xf : sta OUTP + base, x
-    ldy yb : clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
-    ldy yb : lda PROWH, y : ldy colb : adc PCOLH, y : sta OUTH + base, x
     bra delta
 .off
     lda OUTH + base, x : cmp #&ff : beq @+
@@ -472,8 +469,8 @@ MACRO FPASS base, n, lim
 .pxl0
     clc : lda pxl : adc #LO(CX) : sta pxl : lda pxh : adc #HI(CX)
     cmp #80 : bcc @+ : jmp off
-.@  sta colb
-    cmp #79 : bne @+
+.@  adc #&30 : sta colb             ; (C clear)
+    cmp #&30 + 79 : bne @+
     lda pxl : cmp #&c0 : bcc @+ : jmp off
 .@  sec : lda #LO(CY) : sbc pyl : sta pyl : lda #HI(CY) : sbc pyh
     cmp #64 : bcc @+ : jmp off
@@ -481,16 +478,13 @@ MACRO FPASS base, n, lim
     cmp #255 : bne @+ : jmp off
 .@  sta yb
     ldy pxl : lda SHR6, y : ora lvl : sta xf
-    lda OUTH + base, x : cmp #&ff : beq addr
-    lda colb : cmp LCOL + base, x : bne addr
-    lda yb : cmp LY + base, x : bne addr
+    lda colb : cmp OUTH + base, x : bne addr
+    lda yb : cmp OUTL + base, x : bne addr
     lda xf : cmp OUTP + base, x : beq delta
 .addr
     lda #2 : sta DIRTY + base, x
-    lda colb : sta LCOL + base, x : lda yb : sta LY + base, x
+    lda colb : sta OUTH + base, x : lda yb : sta OUTL + base, x
     lda xf : sta OUTP + base, x
-    ldy yb : clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
-    ldy yb : lda PROWH, y : ldy colb : adc PCOLH, y : sta OUTH + base, x
     bra delta
 .off
     lda OUTH + base, x : cmp #&ff : beq @+
@@ -1143,8 +1137,7 @@ OUTH = ARRAYS + &800 + 9 * &200
 OUTP = ARRAYS + &800 + 10 * &200
 PXH = ARRAYS + &800 + 11 * &200
 PYH = ARRAYS + &800 + 12 * &200
-LCOL = ARRAYS + &800 + 13 * &200
-LY = ARRAYS + &800 + 14 * &200
+\ (ARRAYS + &800 + 13, 14 * &200: free since lever H)
 FORCE = ARRAYS + &800 + 15 * &200
 DIRTY = ARRAYS + &800 + 16 * &200
 B0H = ARRAYS + &800 + 17 * &200

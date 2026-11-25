@@ -172,8 +172,9 @@ for the music, the greets (1 bpp, 10 KB each), text. Co-processor (64 KB): code 
   speed audit (docs/audit-speed-2026-11-25.md) orders the levers: A the fast solid ball on top,
   E the shorter lerp tail, D the free-particle fast path, C the shapes to host bank 7 then B the
   co-processor's output queue, F/G per-scene particle counts and ball radius, then the grind.
-  Done: A, E, D, C, the decay as one multiply (decision 13); B measured and reverted (+0.3%).
-  Next: F/G per scene (KC picks), or moving work from the co-processor to the idle host.
+  Done: A, E, D, C, the decay as one multiply (decision 13); B measured and reverted (+0.3%);
+  H, the screen address on the host (+1.3%; the host's idle now 7-26% in the slow scenes).
+  Next: F/G per scene (KC picks), then the grind.
 - Decision 5 (KC): the SOFT-bass music (96 Hz at a stretch); its timer interrupt to be measured.
 - Real hardware: the boot (OSWORD &42 into banks 4-7, the tune's tail in HAZEL and at &0900);
   bank 7 (the shapes) free on KC's Master; BALL at &0A00-&0B96; R2 as the shapes' channel.
