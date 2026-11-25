@@ -620,6 +620,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     lda mode : and #MODE_GRID : beq @+ : lda #1 : sta want
 .@  lda mode : and #MODE_FREE : beq @+ : lda #2 : sta want
 .@  lda mode : lsr a : lsr a : lsr a : and #3 : sta gwant
+    lda #CMD_GREETS : jsr send : lda gwant : jsr send   ; (this frame's: the host loads it at this frame's end)
     lda want : cmp live : bne switch
     lda gwant : cmp glive : beq same
 .switch
@@ -633,7 +634,8 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     stz live                        ; the new engine starts next frame
 .alloffs
     lda #1 : sta alloff
-    jmp grid                        ; (the off path only touches the delta arrays: any engine's)
+    jmp gridpass                    ; (the off path only touches the delta arrays: any engine's;
+                                    ; no REFRESH, which would overwrite free particles' origins)
 .estart
     lda gwant : sta glive
     lda want : sta live
@@ -646,6 +648,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
 .grid
     REFRESH 0, lim0
     REFRESH 240, lim1
+.gridpass
     jsr bufptrs0
     PASS 0, 240, lim0
     jsr bufptrs1
@@ -748,8 +751,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
 .@  lda pal : cmp palsent : beq @+
     sta palsent
     lda #CMD_PAL : jsr send : lda pal : jsr send
-.@  lda #CMD_GREETS : jsr send : lda gwant : jsr send
-    lda #CMD_TEXT : jsr send : lda text : jsr send : lda tny : jsr send
+.@  lda #CMD_TEXT : jsr send : lda text : jsr send : lda tny : jsr send
     lda #CMD_BALL : jsr send
     \ x = ballx / 64 + 160, y = 128 - bally / 64 (16-bit), r = (ballr + 4) / 8
     lda ballx : sta tmp : lda ballx + 1
