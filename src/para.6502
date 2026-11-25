@@ -232,9 +232,13 @@ ENDMACRO
 MACRO PASS base, n, lim
 {
     ldx #0
+    \ lim into the cpx below, 0 with alloff (all off): neither changes during the pass
+    lda lim : ldy alloff : beq plimset : txa
+.plimset
+    sta plimk + 1
 .particle
-    cpx lim : bcc @+ : jmp off      ; not live: off
-.@  lda alloff : beq @+ : jmp off
+.plimk
+    cpx #0 : bcc @+ : jmp off       ; not live (or alloff): off (the immediate: lim, or 0)
 .@  lda FORCE + base, x : beq @+    ; its origin was just refreshed
     stz FORCE + base, x : jmp full
 .@
@@ -343,13 +347,18 @@ MACRO PASS base, n, lim
     lda yb : cmp OUTL + base, x : bne addr
     lda xf : cmp OUTP + base, x : beq delta
 .addr
-    lda #2 : sta DIRTY + base, x    ; both buffers need it
+    lda #1 : sta DIRTY + base, x    ; both buffers need it: this one is handled just below, 1 left
     \ the stream is column + &30, row, pattern: the host makes the screen address (lever H)
     lda colb : sta OUTH + base, x : lda yb : sta OUTL + base, x
     lda xf : sta OUTP + base, x
-    bra delta
+    \ .delta inlined: DIRTY was 2 (now 1, its dec done); OUTH = colb is never &ff (column + &30)
+    txa : tay
+    lda colb : cmp (bhp), y : bne changed
+    lda yb : cmp (blp), y : bne changed
+    lda xf : cmp (bpp), y : bne changed
+    jmp next
 .off
-    lda OUTH + base, x : cmp #&ff : beq @+
+    lda OUTH + base, x : cmp #&ff : beq delta   ; already off: OUTH is &ff, nothing to store
     lda #2 : sta DIRTY + base, x
 .@  lda #&ff : sta OUTH + base, x
 .delta
@@ -445,17 +454,25 @@ MACRO FPASS base, n, lim
     lda dxl : sta DXL + base, x : lda dxh : sta DXH + base, x
     lda dyl : sta DYL + base, x : lda dyh : sta DYH + base, x
 .bounds
-    \ destroyed past an edge it moves towards (Push: +-160, +-128 px)
-    lda VXH + base, x : bmi left
-    lda pxh : bmi bx : cmp #HI(160 * 64) : bcc bx : jmp dead
-.left
-    lda pxh : bpl bx : cmp #HI((-160 * 64) AND &FFFF) : bcs bx : jmp dead
-.bx lda VYH + base, x : bmi down
-    lda pyh : bmi colour : cmp #HI(128 * 64) : bcc colour : jmp dead
-.down
-    lda pyh : bpl colour : cmp #HI((-128 * 64) AND &FFFF) : bcs colour
+    \ destroyed past an edge it moves towards (Push: +-160, +-128 px): only when off-screen in
+    \ that axis (|x| >= 160, |y| >= 128 px), and then if p and v have the same sign. x first, as
+    \ the pixel's: X = p + CX (LO(CX) = 0: pxl is X's low byte), col = hi
+    lda pxh : clc : adc #HI(CX) : cmp #80 : bcs fbo_xout   ; off the left (negative) or right
+    adc #&30 : sta colb             ; (C clear)
+    cmp #&30 + 79 : bne bx
+    lda pxl : cmp #&c0 : bcs fbo_xoff  ; x = 319: the second pixel off-screen
+.bx lda pyh : clc : adc #HI(CY) : cmp #64 : bcc colour
+    lda VYH + base, x : eor pyh : bmi colour
 .dead
     stz ALIVE + base, x
+    jmp off
+.fbo_xout
+    lda VXH + base, x : eor pxh : bpl dead
+.fbo_xoff
+    \ not drawn: still destroyed past a y edge it moves towards
+    lda pyh : clc : adc #HI(CY) : cmp #64 : bcc fbo_gone
+    lda VYH + base, x : eor pyh : bpl dead
+.fbo_gone
     jmp off
 .colour
     lda dxh : ora dyh : bne @+
@@ -466,14 +483,9 @@ MACRO FPASS base, n, lim
     lda dyh : bpl @+ : eor #&ff
 .@  cmp #8 : bcc @+ : lda #7
 .@  ora lvl : ora rofs : tay : lda LEVEL, y : sta lvl
-    \ the pixel and the delta, as the grid's
+    \ the pixel and the delta, as the grid's (x and colb in .bounds)
 .pxl0
-    clc : lda pxl : adc #LO(CX) : sta pxl : lda pxh : adc #HI(CX)
-    cmp #80 : bcc @+ : jmp off
-.@  adc #&30 : sta colb             ; (C clear)
-    cmp #&30 + 79 : bne @+
-    lda pxl : cmp #&c0 : bcc @+ : jmp off
-.@  sec : lda #LO(CY) : sbc pyl : sta pyl : lda #HI(CY) : sbc pyh
+    sec : lda #LO(CY) : sbc pyl : sta pyl : lda #HI(CY) : sbc pyh
     cmp #64 : bcc @+ : jmp off
 .@  tay : lda SHL2, y : ldy pyl : ora SHR6, y
     cmp #255 : bne @+ : jmp off
@@ -483,17 +495,18 @@ MACRO FPASS base, n, lim
     lda yb : cmp OUTL + base, x : bne addr
     lda xf : cmp OUTP + base, x : beq delta
 .addr
-    lda #2 : sta DIRTY + base, x
+    lda #1 : sta DIRTY + base, x    ; (2, less this frame's buffer: delta's dec done here)
     lda colb : sta OUTH + base, x : lda yb : sta OUTL + base, x
     lda xf : sta OUTP + base, x
-    bra delta
+    bra fdirtied
 .off
-    lda OUTH + base, x : cmp #&ff : beq @+
+    lda OUTH + base, x : cmp #&ff : beq delta    ; (already off: A = &ff, OUTH unchanged)
     lda #2 : sta DIRTY + base, x
-.@  lda #&ff : sta OUTH + base, x
+    lda #&ff : sta OUTH + base, x
 .delta
     lda DIRTY + base, x : bne @+ : jmp next
 .@  dec DIRTY + base, x
+.fdirtied
     txa : tay                       ; (the buffer's arrays through bhp, blp, bpp: (zp), Y)
     lda OUTH + base, x : cmp (bhp), y : bne changed
     cmp #&ff : bne @+ : jmp next
