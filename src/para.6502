@@ -68,6 +68,8 @@ dn = &61                    ; decays to do this update (the step's, times adv)
 adv = &94                   ; track frames since the last drawn one (1, more when the time lock skips)
 fx8 = &96 : fy8 = &98       ; 8F (4 frames' force), 2 bytes each
 fh = &A0 : fl = &A2         ; the decay's multiply tables (DFHi, DFLi: lo bytes 0)
+qw = &A4 : qr = &A6         ; the output queue's write and read pointers (QBUF ring, 2 bytes each)
+qany = &A8                  ; bit 7: the queue holds bytes
 dcls = &95                  ; a particle's step class: 1, 3 or 7 (updated every 2nd, 4th, 8th frame)
 dA = &62                    ; 3 bytes: the angle a frame
 shape = &65 : skind = &66 : spx = &67 : spy = &69   ; a pending shape event (spx, spy 2 bytes)
@@ -104,19 +106,21 @@ MACRO MULY
     lda plo : sbc (t3lo), y : sta plo
     lda phi : sbc (t3hi), y
 ENDMACRO
-MACRO EMITX arr
-{
-.w  bit R1S : bvs ok
-    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
-.ok lda arr, x : sta R1D
-}
-ENDMACRO
+\ a byte to the host: straight to R1 when the queue is empty and R1 has room, else onto the
+\ queue (it drains in bulk: qdrain), so the order holds and the co-processor never waits on R1
 MACRO EMITA
 {
-.w  bit R1S : bvs ok
-    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
+    bit qany : bmi q
+    bit R1S : bvs ok
+.q  sec : ror qany
+    sta (qw) : inc qw : bne done : jsr qwpage : bra done
 .ok sta R1D
+.done
 }
+ENDMACRO
+MACRO EMITX arr
+    lda arr, x
+    EMITA
 ENDMACRO
 \ d -= (d >> 5) + (d >> 7) and p with it (x 0.9609 = Push's 0.99 over 4 ticks: tools/model.py),
 \ 16-bit signed: (d >> 5) = SHL3[hi] | SHR5[lo], hi ASR5[hi]; (d >> 7) = SHL1[hi] | SHR7[lo], hi ASR7[hi]
@@ -179,7 +183,9 @@ MACRO REFRESH base, lim
     ldx phase
 .loop
     cpx lim : bcc @+ : jmp done
-.@  ORIGIN base
+.@  bit qany : bpl rfq : jsr qdrain     ; (no output here: keep the host fed)
+.rfq
+    ORIGIN base
     lda #1 : sta FORCE + base, x
     txa : clc : adc #8 : tax
     bcs done
@@ -362,6 +368,8 @@ MACRO PASS base, n, lim
     lda OUTP + base, x : cmp (bpp), y : bne changed
     jmp next
 .changed
+    bit qany : bpl chq : jsr qdrain     ; (the queue first, in bulk)
+.chq
     lda (bhp), y : cmp #&ff : beq drawnew
     EMITA
     lda (blp), y : EMITA
@@ -504,6 +512,8 @@ MACRO FPASS base, n, lim
     lda OUTP + base, x : cmp (bpp), y : bne changed
     jmp next
 .changed
+    bit qany : bpl chq : jsr qdrain     ; (the queue first, in bulk)
+.chq
     lda (bhp), y : cmp #&ff : beq drawnew
     EMITA
     lda (blp), y : EMITA
@@ -627,6 +637,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     inc apt + 1 : ldx apt + 1 : cpx #HI(ARRAYS_END) : bne @-
     lda #HI(T1LO) : sta t1lo + 1
     stz fh : stz fl
+    stz qany : stz qw : stz qr : lda #HI(QBUF) : sta qw + 1 : sta qr + 1
     lda #HI(T1HI) : sta t1hi + 1
     lda #HI(T3LO) : sta t3lo + 1
     lda #HI(T3HI) : sta t3hi + 1
@@ -657,10 +668,15 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     \ time: the host sends the fields its last frame took (R1, host to parasite); every 2 fields
     \ behind, a track frame is read and not drawn, so the choreography keeps time (the music's)
 .drain
+    jsr qdrain
     bit R1S : bpl drained           ; the fields the host reports (any number of its frames)
     lda R1D : clc : adc debt : sta debt
     bra drain
 .drained
+    \ more than a frame ahead of the host (the queue lets it run on): wait, so the picture keeps
+    \ the music's time
+    lda debt : bpl ahead_ok : cmp #&ff : bcc drain
+.ahead_ok
     sec : lda debt : sbc #2 : sta debt  ; this frame's two fields (signed: ahead goes negative)
     lda #1 : sta adv
 .skip
@@ -807,7 +823,9 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
 .@  \ (the shapes are in host bank 7: the host sends this one's 1536 bytes over R2)
     lda #CMD_SHAPE : jsr send : lda shape : jsr send
     stz zxdst : lda #HI(GRID_R) : sta zxdst + 1 : ldy #0 : ldx #6
-.rx bit R2S : bpl rx : lda R2D : sta (zxdst), y : iny : bne rx
+.rx bit R2S : bmi rxok : jsr qdrain : bra rx    ; (the host reads the request through the queue)
+.rxok
+    lda R2D : sta (zxdst), y : iny : bne rx
     inc zxdst + 1 : dex : bne rx
     lda #&ff : sta shape
     SHAPEPASS 0, lim0
@@ -937,11 +955,44 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
 
 \ A to R1
 .send
-{
-.w  bit R1S : bvs ok
-    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
-.ok sta R1D
+    EMITA
     rts
+
+\ ---- the output queue (docs/audit-speed-2026-11-25.md, lever B): QBUF, a ring of QPAGES pages
+\ after the arrays. A byte joins it when R1 is full or the queue is not empty; it drains into R1
+\ before a particle's output, at a frame's start, in the origin refresh and in any wait on the
+\ host. X, Y kept.
+.qwpage                             ; qw crossed a page: wrap; if the reader is in the new page
+{                                   ; (the ring is full), drain until it leaves
+    lda qw + 1 : inc a : cmp #HI(QBUF) + QPAGES : bcc @+ : lda #HI(QBUF)
+.@  sta qw + 1
+.full
+    cmp qr + 1 : bne out
+.w  bit R1S : bvs dr
+    inc stall : bne w : inc stall + 1 : bne w : inc stall + 2 : bra w
+.dr lda (qr) : sta R1D
+    inc qr : bne nx
+    lda qr + 1 : inc a : cmp #HI(QBUF) + QPAGES : bcc ok : lda #HI(QBUF)
+.ok sta qr + 1
+.nx lda qw + 1 : bra full
+.out
+    rts
+}
+.qdrain                             ; while R1 has room and the queue has bytes
+{
+    bit qany : bpl out
+.l  bit R1S : bvc out
+    lda (qr) : sta R1D
+    inc qr : beq page
+.chk
+    lda qr : cmp qw : bne l
+    lda qr + 1 : cmp qw + 1 : bne l
+    stz qany                        ; empty
+.out
+    rts
+.page
+    lda qr + 1 : inc a : cmp #HI(QBUF) + QPAGES : bcc ok : lda #HI(QBUF)
+.ok sta qr + 1 : bra chk
 }
 
 \ the end of the track: back to the start (the demo loops while it is a WIP)
@@ -1155,7 +1206,9 @@ VYL = ARRAYS + &800 + 25 * &200
 VYH = ARRAYS + &800 + 26 * &200
 ALIVE = ARRAYS + &800 + 27 * &200
 ARRAYS_END = ARRAYS + &800 + 28 * &200
-ASSERT ARRAYS_END <= &F800
+QPAGES = 16                         ; the output queue: 4 KB
+QBUF = ARRAYS_END
+ASSERT QBUF + QPAGES * 256 <= &F800
 .end
 ENDSECTION
 
