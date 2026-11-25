@@ -203,13 +203,16 @@ def pack6502(frs, out):
     for i, c in enumerate(chunks):
         z = zx02(c, f'chunk{i:02d}'); packed += len(z)
         lines.append(f'.track_chunk{i}'); lines += [f'    EQUB {", ".join(str(b) for b in z[j:j + 24])}' for j in range(0, len(z), 24)]
-    for i, (rr, th) in enumerate(shapes):
+    # the shapes, unpacked, 1536 bytes each (r, th lo, th hi: 512 each), for host bank 7
+    # (build/SHAPES; the host sends one over R2 at its event: docs/audit-speed lever C)
+    assert len(shapes) * 1536 <= 16384, 'the shapes overrun bank 7'
+    sb = bytearray()
+    for rr, th in shapes:
         a = np.zeros(1536, np.uint8); n = len(rr)
         a[:n] = np.clip(rr, 0, 255); a[512:512 + n] = th & 255; a[1024:1024 + n] = th >> 8
-        z = zx02(bytes(a), f'shape{i:02d}'); packed += len(z)
-        lines.append(f'.track_shape{i}'); lines += [f'    EQUB {", ".join(str(b) for b in z[j:j + 24])}' for j in range(0, len(z), 24)]
+        sb += bytes(a)
+    open(os.path.join(os.path.dirname(out), 'SHAPES'), 'wb').write(sb)
     lines.append('.track_chunks'); lines += [f'    EQUW track_chunk{i}' for i in range(len(chunks))]
-    lines.append('.track_shapes'); lines += [f'    EQUW track_shape{i}' for i in range(len(shapes))]
     open(out, 'w').write('\n'.join(lines) + '\n')
     return packed, maxc
 

@@ -13,6 +13,8 @@
 OSWRCH = &FFEE : OSBYTE = &FFF4 : OSCLI = &FFF7
 R1S    = &FEE0               ; host side: R1 status (bit 7 = data available)
 R1D    = &FEE1
+R2S    = &FEE2               ; R2 host to parasite: a shape (bit 6 = not full)
+R2D    = &FEE3
 ACCCON = &FE34               ; bit 0 D (display shadow), bit 2 X (CPU sees shadow)
 
 a1 = &70 : a2 = &72
@@ -183,15 +185,29 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .@  jmp eparticle
 
 \ ---- commands: &00 end of frame, &01 id palette, &02 xl xh yl yh r the ball, &03 g greets,
-\ &04 id ny text (ny = -y) ----
+\ &04 id ny text (ny = -y), &05 n shape ----
 .command
     cmp #1 : bne @+ : jmp palcmd
 .@  cmp #2 : bne @+ : jmp ballcmd
 .@
     cmp #3 : bne @+
     RD : sta gcur : jmp (ploop)
-.@  cmp #4 : bne endframe
+.@  cmp #4 : bne @+
     RD : sta tcur : RD : sta tncur : jmp (ploop)
+.@  cmp #5 : bne endframe
+    \ &05 n: shape n (bank 7, 1536 bytes at &8000 + n * &600) to the co-processor over R2
+    RD : sta tmp : asl a : adc tmp : asl a : adc #&80 : sta shsrc + 2   ; (n < 10: no carries)
+    lda &f4 : pha
+    lda #7 : sta &f4 : sta &fe30
+    ldx #6 : ldy #0
+.shsrc
+    lda &8000, y
+.shw
+    bit R2S : bvc shw
+    sta R2D : iny : bne shsrc
+    inc shsrc + 2 : dex : bne shsrc
+    pla : sta &f4 : sta &fe30
+    jmp (ploop)
 \ the end of the frame: the greets and text, this buffer's new ball (drawn last, so nothing else
 \ touches it), the flip
 .endframe
@@ -615,6 +631,10 @@ SECTION Texts, org = &A800, load = &FFFFA800, exec = &FFFFA800, filename = "SR3"
 .texts_s
     INCBIN "../build/TEXTS"
 .texts_e
+ENDSECTION
+\ the shapes (tools/track.py), unpacked, in bank 7: the host sends one at each shape event
+SECTION Shapes, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "SR5"
+    INCBIN "../build/SHAPES"
 ENDSECTION
 SECTION TuneB, org = &0900, load = &FFFF0900, exec = &FFFF0900, filename = "TUNEB"
 .tuneb

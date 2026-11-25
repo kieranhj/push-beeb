@@ -200,3 +200,15 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
   To fit it, two things moved, both free in cycles: the track buffer into the unaligned gap after
   the track, and the boot's strings onto the buffer's start (the first chunk unpacks over them).
   The co-processor is full again: its arrays end at &F800.
+
+- **C, done (2026-11-25).** The 10 shapes are now in host bank 7, unpacked (1,536 bytes each,
+  15,360 in all; file SR5). At a shape event the co-processor sends `&05 n` and reads the shape's
+  1,536 bytes from R2 straight into GRID_R/THL/THH. The host copies them from bank 7 (about
+  26,000 host cycles, once per event, like the ZX02 unpack it replaces).
+  - The co-processor's arrays now end at &D000: **10 KB free** (&D000-&F800), for B and the
+    specialised passes.
+  - Checked: the co-processor held each of the 10 shapes byte for byte, in order, at its event
+    (and shape 0 again when the demo loops); the per-100-frame table matches D's; stuck-pixel
+    check 0 bytes at four points; the boot takes 14.4 s (was ~13: one more 15 KB file).
+  - For hardware: bank 7 must be free on the real Master.
+

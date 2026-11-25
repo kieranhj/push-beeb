@@ -27,7 +27,7 @@ def main():
     subprocess.run([sys.executable, 'tools/spike_tables.py', 'build/tables_para.6502', 'build/tables_host.6502'], check=True)
     if not os.path.exists('build/assets_host.6502'):
         subprocess.run([sys.executable, 'tools/assets.py'], check=True)    # (needs work/ref)
-    if not os.path.exists('build/track_para.6502'):
+    if not (os.path.exists('build/track_para.6502') and os.path.exists('build/SHAPES')):
         subprocess.run([sys.executable, 'tools/track.py'], check=True)
     # the music: the player (beebasm) and the tune split at 16 KB (bank 4, then HAZEL: src/music.asm)
     beebasm = shutil.which('beebasm') or 'D:/beeb/bin/beebasm.exe'
@@ -36,7 +36,7 @@ def main():
     tune = open(TUNE, 'rb').read()
     open('build/TUNEA', 'wb').write(tune[:16384]); open('build/TUNEB', 'wb').write(tune[16384:])
     with open('build/sizes.6502', 'w') as f:      # the sideways files' sizes, for the boot (para)
-        for n in ('GREETS1', 'GREETS2', 'TEXTS', 'TUNEA'):
+        for n in ('GREETS1', 'GREETS2', 'TEXTS', 'TUNEA', 'SHAPES'):
             f.write(f'SIZE_{n} = {os.path.getsize("build/" + n)}' + chr(10))
     assert len(tune) - 16384 <= 256, 'the tune overruns its tail (one page: &0900, then HAZEL)'
     r = subprocess.run([baron(), '--warn', '2', '-o', 'build/push.ssd', '--title', 'PUSH', '--opt', '2',

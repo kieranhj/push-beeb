@@ -21,10 +21,12 @@ OSWRCH = &FFEE : OSWORD = &FFF1 : OSCLI = &FFF7
 HOST_ENTRY = &0E00          ; host.6502's host_entry
 R1S = &FEF8                 ; parasite side: R1 status (bit 6 = not full)
 R1D = &FEF9
+R2S = &FEFA                 ; R2: host to parasite, a shape at its event (lever C)
+R2D = &FEFB
 CX        = 160 * 64        ; screen centre, s10.6
 CY        = 128 * 64
 MAXN      = 490             ; particles (two passes: 0-239, 240-489)
-CMD_END = 0 : CMD_PAL = 1 : CMD_BALL = 2 : CMD_GREETS = 3 : CMD_TEXT = 4
+CMD_END = 0 : CMD_PAL = 1 : CMD_BALL = 2 : CMD_GREETS = 3 : CMD_TEXT = 4 : CMD_SHAPE = 5
 text = &90 : tny = &91              ; Push's text (5-7 the credits, 0 none) and its -y
 gwant = &92 : glive = &93           ; the greets the track asks for (mode bits 3-4), and drawn
 
@@ -581,7 +583,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     lda srtab + 5, x : sta swblk + 7                                      ; bank
     lda srtab + 6, x : sta swblk + 8 : lda srtab + 7, x : sta swblk + 9     ; sideways address
     lda #&42 : ldx #LO(swblk) : ldy #HI(swblk) : jsr OSWORD
-    lda tmp : clc : adc #8 : tax : cpx #4 * 8 : bne srfile
+    lda tmp : clc : adc #8 : tax : cpx #5 * 8 : bne srfile
     ldx #LO(cmd_tuneb) : ldy #HI(cmd_tuneb) : jsr OSCLI
     ldx #LO(cmd_music) : ldy #HI(cmd_music) : jsr OSCLI
     ldx #LO(cmd_host2) : ldy #HI(cmd_host2) : jsr OSCLI
@@ -596,6 +598,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     \ drain our read ports; the host says hello first (an R4 write before it has silenced
     \ the Tube would reach the host OS as a system-control byte: Rose bbc/docs/tube.md)
 .@  bit &fef8 : bpl @+ : lda &fef9 : bra @-
+.@  bit &fefa : bpl @+ : lda &fefb : bra @-
 .@  bit &fefc : bpl @+ : lda &fefd : bra @-
 .@  bit &fefe : bpl @- : lda &feff : cmp #&a5 : bne @-
 .@  bit &fefe : bvc @-
@@ -780,13 +783,13 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     lda frame : and #3 : bne scaled
     jsr build_rs
 .scaled
-    \ a shape event: its origins (ZX02 straight into GRID_R/THL/THH), then every particle's
+    \ a shape event: its origins (from the host, straight into GRID_R/THL/THH), then every particle's
     lda shape : cmp #&ff : bne @+ : jmp shaped
-.@  lda shape
-    asl a : tax
-    lda track_shapes, x : sta zxsrc : lda track_shapes + 1, x : sta zxsrc + 1
-    lda #LO(GRID_R) : sta zxdst : lda #HI(GRID_R) : sta zxdst + 1
-    jsr zx_unpack
+.@  \ (the shapes are in host bank 7: the host sends this one's 1536 bytes over R2)
+    lda #CMD_SHAPE : jsr send : lda shape : jsr send
+    stz zxdst : lda #HI(GRID_R) : sta zxdst + 1 : ldy #0 : ldx #6
+.rx bit R2S : bpl rx : lda R2D : sta (zxdst), y : iny : bne rx
+    inc zxdst + 1 : dex : bne rx
     lda #&ff : sta shape
     SHAPEPASS 0, lim0
     SHAPEPASS 240, lim1
@@ -1082,6 +1085,7 @@ INCLUDE "../build/sizes.6502"
     EQUS "SR2" : EQUW SIZE_GREETS2 : EQUB 6 : EQUW &8000
     EQUS "SR3" : EQUW SIZE_TEXTS : EQUB 5 : EQUW &A800
     EQUS "SR4" : EQUW SIZE_TUNEA : EQUB 4 : EQUW &8000
+    EQUS "SR5" : EQUW SIZE_SHAPES : EQUB 7 : EQUW &8000
 .cmd_tuneb
     EQUS "LOAD TUNEB FFFF0900", 13
 .cmd_host2
@@ -1095,7 +1099,7 @@ INCLUDE "../build/sizes.6502"
 .oswpoke
     lda #6 : ldx #LO(owblk) : ldy #HI(owblk) : jmp OSWORD
 ARRAYS = (TRKBUF + TRACK_CHUNK_MAX + 16 + 255) AND &FF00
-GRID_R = ARRAYS                     ; the shape (a ZX02 shape unpacks over these three)
+GRID_R = ARRAYS                     ; the shape (the host sends it into these three)
 GRID_THL = ARRAYS + &200
 GRID_THH = ARRAYS + &400
 RS = ARRAYS + &600                  ; r -> r x scale
