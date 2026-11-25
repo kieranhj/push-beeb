@@ -243,8 +243,8 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
   sum and the LCOL/LY compare (the column and row are now what it keeps and compares); the host
   pays about 20 cycles an output.
   - The whole demo went from 2.592 to 2.558 fields a frame (1.3%); the slow scenes gain 1-5
-    frames per 100 fields (the wind tunnel at k 2500-2800 50/49/47/58 -> 52/52/48/63; the morph
-    starts 45-51 -> 46-53).
+    frames per 100 fields (the wind tunnel at k 2500-2800 25/24/24/29 -> 26/26/24/32; the
+    morph starts 23-26 -> 23-27).
   - The host's idle fell 10-13 points (to 7-26% in the slow scenes); the co-processor's wait rose
     1-2 points, so the host is close to being the limit in places.
   - Host memory: the unused NEXTLO/NEXTHI (512 bytes) went, PROWH (256) came; HOST ends at &1E08.
