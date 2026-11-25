@@ -22,4 +22,4 @@ Report: `docs/report-overnight-2026-11-25.md`. Decisions not settled by Push or 
 4. **Text and greets** (pre-rendered from the reference captures).
 5. **Music** (the Push SN VGI on the host).
 
-Resume point: **step 3** (steps 1, 2, 5 done and in jsbeeb: the track plays, grid scenes match the reference to 66 s, the music runs at 25 fps; free particles built, not yet checked): run tools/shots.mjs + compare_ref.py over the whole demo (work/compare_[ab].png), fix the free-particle scenes, then step 4 (text, greets).
+Resume point: **step 4** (steps 1, 2, 3, 5 in jsbeeb; tools/assets.py makes the greets and text assets, the host code to draw them is not written): add the host's text and greets drawing (src/host.6502), then the speed work (the report's fps table: 10-20 fps in the busy scenes).

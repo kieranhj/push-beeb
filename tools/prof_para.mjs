@@ -1,6 +1,9 @@
 // prof_para.mjs - a statistical profile of the co-processor: where its time goes, by source line.
 //
-//   node tools/prof_para.mjs [build/push.ssd] [--samples=40000]
+//   node tools/prof_para.mjs [build/push.ssd] [--samples=40000] [--at=K] [--by=label]
+//
+// --at=K: start sampling once the co-processor's track frame (&70) reaches K. --by=label: add up
+// by the nearest label above each line (a routine or a macro's local label) instead of by line.
 //
 // Needs build/push.lst (tools/build.py writes it). Samples the 65C102's PC between short runs, maps
 // each to the listing line at or below it (Para's section), and adds up macro lines across their
@@ -20,10 +23,21 @@ for (const l of lst.slice(start)) {
     const m = /^\s+([0-9A-F]{4})  ((?:[0-9A-F]{2} )+)\s*(.*)$/.exec(l);
     if (m) lines.push([parseInt(m[1], 16), m[3].trim()]);
 }
+// the labels, for --by=label: each address's nearest label line above it in the listing
+const labels = [];
+{ let cur = "?";
+  for (const l of lst.slice(start)) {
+    const lab = /^\s+([0-9A-F]{4})  \.(\S+)/.exec(l);
+    if (lab && !lab[2].startsWith("@")) cur = lab[2];
+    const m = /^\s+([0-9A-F]{4})  ((?:[0-9A-F]{2} )+)/.exec(l);
+    if (m) labels.push([parseInt(m[1], 16), cur]);
+  }
+  labels.sort((a, b) => a[0] - b[0]); }
 lines.sort((a, b) => a[0] - b[0]);
 const lineAt = (pc) => {
-    let lo = 0, hi = lines.length - 1, r = "?";
-    while (lo <= hi) { const m = (lo + hi) >> 1; if (lines[m][0] <= pc) { r = lines[m][1]; lo = m + 1; } else hi = m - 1; }
+    const L = opt.by === "label" ? labels : lines;
+    let lo = 0, hi = L.length - 1, r = "?";
+    while (lo <= hi) { const m = (lo + hi) >> 1; if (L[m][0] <= pc) { r = L[m][1]; lo = m + 1; } else hi = m - 1; }
     return r;
 };
 
@@ -34,6 +48,7 @@ const cpu = s._machine.processor, K = keyNames(), tube = cpu.tube;
 s.loadDisc(disc);
 s.keyDown(K.SHIFT); s.reset(true); await s.runFrames(50); s.keyUp(K.SHIFT);
 await s.runFrames(300);
+if (opt.at) while ((tube.memory[0x70] | (tube.memory[0x71] << 8)) < num(opt.at, 0)) await s.runFrames(25);
 const hist = new Map();
 for (let i = 0; i < SAMPLES; i++) {
     await s.runFor(37 + (i % 13));
