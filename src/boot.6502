@@ -1,31 +1,64 @@
 \ ******************************************************************
-\ *	boot.6502 - the packed disc's two loaders (tools/build.py, pass 2)
+\ *	boot.6502 - the disc (tools/build.py, pass 2): four files
 \ ******************************************************************
-\ *	!BOOT (host, &7000): checks for a second processor (OSBYTE &EA); with
-\ *	none it says so and stops (PARA would load over the host's workspace
-\ *	at &0800 and hang). Then each ZX02-packed host file is *LOADed to
-\ *	&3000 and unpacked to its place: HOST, HOST2 and MUSIC in main RAM,
-\ *	the greets, text, tune and shapes straight into their sideways RAM
-\ *	banks (paged in at &FE30). Then *RUN PARA.
-\ *	PARA (co-processor, at the top of its memory): unpacks the
-\ *	co-processor's program to &0800 and enters it (para.6502 .start).
-\ *	The staging (&3000-&6FFF) and !BOOT itself are below the MODE 7
-\ *	screen; PARA's MODE 1 clears them after.
+\ *	!BOOT  the kit's stub (lib/boot_stamp.6502): prints the stamp, then
+\ *	       *RUN PUSH. *OPT 4,2.
+\ *	INFO   the same stamp as a file: *TYPE INFO at any prompt.
+\ *	PUSH   the host's executable, at &0E00: the ZX02 streams of every host
+\ *	       file (tools/build.py writes build/pk/streams.6502), then the
+\ *	       loader, which is its entry. It checks for a second processor
+\ *	       (OSBYTE &EA) and, with none, says so and stops (PARA would load
+\ *	       over the host's workspace at &0800 and hang). Then it unpacks
+\ *	       the sideways streams into their banks (the greets, text, tune
+\ *	       and shapes; the tune's tail and BALL staged in bank 6 at &B800
+\ *	       and &B900 for HOST to copy in: they belong in HAZEL and the OS's
+\ *	       pages, which PARA's own load still uses), then the main RAM ones
+\ *	       (HOST, HOST2, MUSIC) over the streams already read, then *RUN
+\ *	       PARA.
+\ *	PARA   the co-processor's: a stub at the top of its memory that unpacks
+\ *	       its program to &0800 and enters it (para.6502 .start).
 \ ******************************************************************
 
 OSWRCH = &FFEE : OSBYTE = &FFF4 : OSCLI = &FFF7
+osasci = &FFE3 : oscli = &FFF7       ; (boot_stamp.6502's names)
 ROMSEL = &FE30 : ROMCOPY = &F4
 
 zxsrc = &70 : zxdst = &72 : zxofs = &74 : zxbit = &75 : zxwrk = &76   ; (the host's user zero page)
 idx = &78 : romsave = &79
 
 INCLUDE "lib/zx02depack.6502"
-INCLUDE "../build/packinfo.6502"     ; PK_* (tools/build.py): the files, PARA's load address
+INCLUDE "lib/boot_stamp.6502"
+INCLUDE "../build/build_time.6502"   ; BUILD_TIME, BUILD_COMMIT (tools/build_stamp.py)
+INCLUDE "../build/pk/info.6502"      ; RELEASE, DEBUG_ANY, COUNTS_PUSH, PK_* (tools/build.py)
 
-STAGE = &3000
+\ ---- the stamp, written once: INFO and !BOOT both use it ----------
+MACRO BUILD_STAMP
+    BOOT_STAMP_HEAD "Push - BBC Master Turbo"
+    BOOT_FLAG COUNTS_PUSH, "COUNTS: Push's particle counts"
+    BOOT_STAMP_TIME
+    EQUS "COMMIT ", BUILD_COMMIT, 13
+ENDMACRO
 
-SECTION Boot, org = &7000, load = &FFFF7000, exec = &FFFF7000, cmos = 1, filename = "!BOOT"
-.boot
+SECTION Info, org = &7E00, guard = &7F00, filename = "INFO"
+.infofile
+    BUILD_STAMP
+.infofile_end
+ENDSECTION
+
+SECTION Boot, org = &0900, guard = &0A00, load = &FFFF0900, exec = &FFFF0900, filename = "!BOOT"
+.bootfile
+    BOOT_FILE_HEAD
+    BUILD_STAMP
+    BOOT_FILE_TAIL "PUSH"
+.bootfile_end
+ENDSECTION
+
+\ ---- PUSH: the host's executable -----------------------------------
+SECTION Push, org = &0E00, load = &FFFF0E00, exec = &FFFF0000 + loader, cmos = 1, filename = "PUSH"
+.streams
+INCLUDE "../build/pk/streams.6502"   ; .pk_<name>: each stream; PK_TABLE; .pk_main: the first for main RAM
+
+.loader
     lda #&EA : ldx #0 : ldy #&FF : jsr OSBYTE
     txa : bne copro
     ldx #0
@@ -37,33 +70,26 @@ SECTION Boot, org = &7000, load = &FFFF7000, exec = &FFFF7000, cmos = 1, filenam
     ldx #0
 .file
     stx idx
-    ldy #0
-.name
-    lda pktab, x : sta ldcmd + 5, y : inx : iny : cpy #5 : bne name
-    ldx #LO(ldcmd) : ldy #HI(ldcmd) : jsr OSCLI
-    ldx idx
-    lda pktab + 5, x : sta zxdst : lda pktab + 6, x : sta zxdst + 1
-    lda pktab + 7, x : bmi mainram  ; (&FF: main RAM)
+    lda pktab, x : sta zxsrc : lda pktab + 1, x : sta zxsrc + 1
+    lda pktab + 2, x : sta zxdst : lda pktab + 3, x : sta zxdst + 1
+    lda pktab + 4, x : bmi mainram  ; (&FF: main RAM)
     ldy ROMCOPY : sty romsave
     sta ROMCOPY : sta ROMSEL        ; the bank, at &8000-&BFFF
 .mainram
-    lda #LO(STAGE) : sta zxsrc : lda #HI(STAGE) : sta zxsrc + 1
     jsr zx_unpack
     ldx idx
-    lda pktab + 7, x : bmi unpaged
+    lda pktab + 4, x : bmi unpaged
     lda romsave : sta ROMCOPY : sta ROMSEL
 .unpaged
-    txa : clc : adc #8 : tax : cpx #PK_N * 8 : bne file
+    txa : clc : adc #5 : tax : cpx #PK_N * 5 : bne file
     ldx #LO(runpara) : ldy #HI(runpara) : jmp OSCLI
 
 .zx_unpack
     ZX02_DEPACKER
 
-.ldcmd
-    EQUS "LOAD ????? FFFF3000", 13
 .runpara
     EQUS "RUN PARA", 13
-.pktab                              ; name (5, space padded), where (2), bank (&FF main RAM)
+.pktab                              ; the stream, where it goes (2), bank (&FF: main RAM)
     PK_TABLE
 .nocopro_msg
     EQUB 22, 7
@@ -73,11 +99,12 @@ SECTION Boot, org = &7000, load = &FFFF7000, exec = &FFFF7000, cmos = 1, filenam
     EQUS "Switch it on with *CONFIGURE TUBE", 13, 10
     EQUS "and press CTRL-BREAK, then", 13, 10
     EQUS "SHIFT-BREAK to run the demo.", 13, 10, 10, 0
-.boot_end
+.push_end
 ENDSECTION
-ASSERT boot_end <= &7C00            ; the MODE 7 screen
-ASSERT STAGE + PK_STAGE_MAX <= &7000
+ASSERT pk_main >= PK_MAIN_TOP       ; the main RAM streams lie above everything unpacked there
+ASSERT push_end <= &7C00            ; the MODE 7 screen
 
+\ ---- PARA: the co-processor's -------------------------------------
 SECTION ParaStub, org = PK_PARA_LOAD, cmos = 1, filename = "PARA"
 .stub
     lda #LO(pdata) : sta zxsrc : lda #HI(pdata) : sta zxsrc + 1

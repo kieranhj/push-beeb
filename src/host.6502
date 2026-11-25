@@ -25,6 +25,7 @@ col = &83 : yy = &84 : pat = &85 : flg = &86
 vcount = &87 : lastflip = &88       ; fields (the VSync event), and at the last flip
 EVNTV = &0220
 MUSIC_INIT = &2000 : MUSIC_TICK = &2003
+BALL_LEN = 407                      ; BALL's length (ASSERTed below its section: HOST copies it in)
 musicon = &A8                       ; (the player's zero page: &A0-&A3)
 fpend = &A9                         ; fields not yet sent to the co-processor
 ploop = &AA                         ; 2: the particle loop this frame (OR/AND, or EOR on greets)
@@ -83,12 +84,16 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda #14 : ldx #4 : jsr OSBYTE   ; enable event 4
     stz vcount : stz lastflip : stz fpend
     lda #&ff : sta palpend : sta palcur
-    \ the music: the tune's tail into HAZEL, the player started (bank 4 and HAZEL paged in)
+    \ the music: the tune's tail into HAZEL, the player started (bank 4 and HAZEL paged in). The
+    \ tail and BALL were staged in bank 6 at &B800 and &B900 by PUSH (boot.6502): they belong in
+    \ the OS's pages and HAZEL, which the boot's own disc reads still needed
     lda &f4 : pha
-    lda #4 : sta &f4 : sta &fe30
+    lda #6 : sta &f4 : sta &fe30
     lda ACCCON : ora #8 : sta ACCCON    ; Y: HAZEL at &C000
     ldx #0
-.@  lda &0900, x : sta &c000, x : inx : bne @-
+.@  lda &b800, x : sta &c000, x : lda &b900, x : sta &0a00, x : inx : bne @-
+.@  lda &ba00, x : sta &0b00, x : inx : cpx #BALL_LEN - 256 : bne @-
+    lda #4 : sta &f4 : sta &fe30
     lda #&c1 : ldx #&00 : ldy #&80 : sec   ; the ring (HAZEL &C100-&C8FF), the tune at &8000, loop
     jsr MUSIC_INIT
     lda ACCCON : and #&f7 : sta ACCCON
@@ -625,6 +630,8 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
 .ball_end
 ENDSECTION
 ASSERT ball_end <= &0C00
+ASSERT BALL_LEN = ball_end - &0A00    ; (HOST's init copies it in)
+ASSERT BALL_LEN > 256
 
 \ the greets and the credits text, in sideways RAM (tools/assets.py); the co-processor *SRLOADs them
 SECTION Greets1, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "SR1"

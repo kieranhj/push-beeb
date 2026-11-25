@@ -19,6 +19,8 @@ particles, the host (2 MHz) draws them in MODE 1 and plays the music. 25 Hz, sto
   with the Tube65C102 (4 MHz). Hand cycle counts are estimates until measured.
 - The choreography is Push's own: derive it from its source, don't invent it.
 - Never commit Push's build output or Arculator captures (work/).
+- Headless checks wait for the boot (tube &0800 = &A2 and the track frame at tube &70 small):
+  the PARA stub uses zero page &70-&77 while it unpacks.
 - It's a surprise for Rhino: nothing published without KC.
 
 ## Build and checks
@@ -41,9 +43,9 @@ jsbeeb via `JSBEEB_SRC=D:/beeb/third-party/jsbeeb-latest/src`; a Master fits the
 - Push on the A5000 (ARM3) holds 50 Hz; on the A3000 it drops frames, and its motion ticks per
   frame while its script waits in fields - record on the A5000 (the designed choreography).
 - The spike: 480 grid particles at 24.4 fps free-running, 22.3 locked (PLAN.md step 1 table).
-- Boot (Toob / Rose recipe): !BOOT (host, src/boot.6502) checks for the co-processor and unpacks
-  the host's files (ZX02), then *RUNs PARA, which unpacks the co-processor's program; that
-  points the host's WRCHV at HOST (OSWORD 6) and sends one character; the host clears the Tube's
+- Boot (Toob / Rose recipe; src/boot.6502, decision 19): !BOOT prints the stamp (INFO) and *RUNs
+  PUSH, which checks for the co-processor, unpacks the host's files (ZX02) and *RUNs PARA, which
+  unpacks the co-processor's program; that points the host's WRCHV at HOST (OSWORD 6) and sends one character; the host clears the Tube's
   interrupt enables (&0F to &FEE0), drains, says &A5 on R4 first, the co-processor acks. (The
   Tube host's &0406 action 4 never returns - it drops into its idle loop.)
 
