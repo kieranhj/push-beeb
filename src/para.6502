@@ -640,6 +640,15 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
     lda R1D : clc : adc debt : sta debt
     bra drain
 .drained
+IF BENCH
+    \ the bench build (tools/build.py --bench, the grind's gate): the time lock on a fixed
+    \ schedule, one track frame skipped in eight whatever the speed, so a faster build plays the
+    \ same frames as its control and the skip path is still run
+    ldx #2                          ; (the host's counts are drained and dropped)
+    lda frame : and #7 : bne @+
+    ldx #4
+.@  stx debt
+ENDIF
     sec : lda debt : sbc #2 : sta debt  ; this frame's two fields (signed: ahead goes negative)
     lda #1 : sta adv
 .skip

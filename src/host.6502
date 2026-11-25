@@ -25,7 +25,6 @@ col = &83 : yy = &84 : pat = &85 : flg = &86
 vcount = &87 : lastflip = &88       ; fields (the VSync event), and at the last flip
 EVNTV = &0220
 MUSIC_INIT = &2000 : MUSIC_TICK = &2003
-BALL_LEN = 407                      ; BALL's length (ASSERTed below its section: HOST copies it in)
 musicon = &A8                       ; (the player's zero page: &A0-&A3)
 fpend = &A9                         ; fields not yet sent to the co-processor
 ploop = &AA                         ; 2: the particle loop this frame (OR/AND, or EOR on greets)
@@ -91,8 +90,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda #6 : sta &f4 : sta &fe30
     lda ACCCON : ora #8 : sta ACCCON    ; Y: HAZEL at &C000
     ldx #0
-.@  lda &b800, x : sta &c000, x : lda &b900, x : sta &0a00, x : inx : bne @-
-.@  lda &ba00, x : sta &0b00, x : inx : cpx #BALL_LEN - 256 : bne @-
+.@  lda &b800, x : sta &c000, x : lda &b900, x : sta &0a00, x : lda &ba00, x : sta &0b00, x
+    inx : bne @-                    ; (BALL's two pages, &0A00-&0BFF: its region, ASSERTed below)
     lda #4 : sta &f4 : sta &fe30
     lda #&c1 : ldx #&00 : ldy #&80 : sec   ; the ring (HAZEL &C100-&C8FF), the tune at &8000, loop
     jsr MUSIC_INIT
@@ -630,8 +629,6 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
 .ball_end
 ENDSECTION
 ASSERT ball_end <= &0C00
-ASSERT BALL_LEN = ball_end - &0A00    ; (HOST's init copies it in)
-ASSERT BALL_LEN > 256
 
 \ the greets and the credits text, in sideways RAM (tools/assets.py); the co-processor *SRLOADs them
 SECTION Greets1, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "SR1"
