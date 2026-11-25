@@ -138,7 +138,9 @@ def frames(r):
 # all the chain's shapes at once (a particle's distance from those kept is its least over the
 # shapes, each in units of that shape's spacing), so the subset is even in every shape.
 # Keyed by the chain's first shape event: the fraction kept. --counts=push builds Push's counts.
-THIN = {3: 0.5, 7: 0.5, 8: 0.5}
+THIN = {0: 0.42, 2: 0.58, 3: 0.38, 7: 0.35, 8: 0.5}
+EMIT = {3: 0.45, 4: 0.5, 6: 0.38}     # the emitters (configs): the fraction of Push's spawns kept
+BALL = 0.8                           # the drawn ball's radius x this (the collider, which pushes, is Push's)
 
 
 def shape_xy(f):
@@ -176,6 +178,7 @@ def thin(frs, table):
             f['total_n'] = len(keep)
     n = None                          # the chain's n on its frames' total
     for f in frs:
+        f['ballr'] = int(round(f['ballr'] * BALL))
         if f['shape'] is not None:
             n = f.get('total_n')
         if f['total'] and n is not None:
@@ -313,8 +316,13 @@ def main():
     push = opts.get('counts') == 'push'
     if not push:
         frs = thin(frs, THIN)
-    # the emitters' spawn rate (configs 3, 4, 6 are one scene each): every FTHIN-th of Push's
-    open('build/counts.6502', 'w').write(f'FTHIN = {1 if push else 2}' + chr(10))
+    # the emitters (configs 3, 4, 6 are one scene each): the spawn interval (8.8 ticks) and the
+    # pattern's phase step, both / the fraction kept
+    em = {} if push else EMIT
+    lines = [f'EINT3 = {round(640 / em.get(3, 1))}', f'EINT4 = {round(107 / em.get(4, 1))}',
+             f'EINT6 = {round(107 / em.get(6, 1))}', f'ESTEP3 = {round(2086 / em.get(3, 1))}',
+             f'ESTEP4 = {round(130 / em.get(4, 1))}']
+    open('build/counts.6502', 'w').write(chr(10).join(lines) + chr(10))
     sh, body = encode(frs)
     back = decode(sh, body, len(frs))
     bad = 0

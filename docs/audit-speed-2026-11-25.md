@@ -269,3 +269,20 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
     with the ball (35-42).
   - Checked: stuck-pixel check 0 bytes at fields 4000, 6000, 7000, 9720; the morphs against
     Push's counts side by side (work/sw/compare_counts2.png).
+
+- **The wind tunnel profiled; F deepened, G (2026-11-25, KC: "needs to be faster").**
+  - Profile at k 2600: each CPU waited ~27-29% on the other. The host draws the ball (~19% of
+    its time), the FIFO fills and the co-processor stalls, then the host waits for it.
+  - B again on top of F: the stall went, but the queue cost ~22% of the co-processor (every
+    wind-tunnel particle moves every frame: 6 bytes each); the wind tunnel 38-44 -> 41-46, the
+    demo 2.175 -> 2.157. With the smaller ball the queue adds nothing (2.144 -> 2.142): not kept.
+  - G, the drawn ball x 0.8 (decisions.md 15): 2.175 -> 2.144; the wind tunnel 41-45.
+  - F deepened (decisions.md 14): a trial at lower counts gave each scene's cost per particle
+    (two points each); the fractions are fitted for 2.0 fields a frame. The demo 2.031 fields a
+    frame; every scene 48-50 frames per 100 fields bar one-off pauses:
+    - the greets' page loads: 13 fields at k 4293, 4302 and 4558 (the rain itself holds 25 Hz);
+    - the credits' shape and engine switch at k 4825-4829: 7-8 fields;
+    - the wind tunnel: a 3-field frame in 16.
+  - Seen against Push's counts (work/sw/compare_counts3.png): sparser, the shapes and morph
+    paths Push's; the opening grid at 0.42 loses its square lattice (the subset must also suit
+    the PUSH logo it morphs into).
