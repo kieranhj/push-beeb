@@ -145,22 +145,22 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .wrap
     \ line 2 is the next character row: a2 = a1 + 633
     and #&7f : sta a1 + 1
-    lda a1 : clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
+    lda a1 : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1   ; (C = 0: PROWH + COLHI never carries)
     RD : bmi werase
-    tay
-    lda (a1) : ora PA1, y : sta (a1)
-    lda (a2) : ora PA2, y : sta (a2)
-    lda PB1, y : beq @+
-    sty pat : ldy #8 : ora (a1), y : sta (a1), y
-    ldy pat : lda PB2, y : ldy #8 : ora (a2), y : sta (a2), y
+    tax                             ; (X: the pattern - dead at particle and every command)
+    lda (a1) : ora PA1, x : sta (a1)
+    lda (a2) : ora PA2, x : sta (a2)
+    lda PB1, x : beq @+
+    ldy #8 : ora (a1), y : sta (a1), y
+    lda PB2, x : ora (a2), y : sta (a2), y
 .@  jmp particle
 .werase
-    and #&7f : tay
-    lda (a1) : and EM, y : sta (a1)
-    lda (a2) : and EM, y : sta (a2)
-    lda EMB, y : cmp #&ff : beq @+
-    sty pat : ldy #8 : and (a1), y : sta (a1), y
-    ldy pat : lda EMB, y : ldy #8 : and (a2), y : sta (a2), y
+    and #&7f : tax
+    lda (a1) : and EM, x : sta (a1)
+    lda (a2) : and EM, x : sta (a2)
+    lda EMB, x : cmp #&ff : beq @+
+    ldy #8 : and (a1), y : sta (a1), y
+    lda EMB, x : and (a2), y : sta (a2), y
 .@  jmp particle
 
 \ ---- the stream in EOR (a buffer holding greets): draw and erase alike ----
@@ -419,17 +419,17 @@ INCLUDE "../build/assets_host.6502"
     lda &f4 : pha
     stx &f4 : stx &fe30
     lda #&80 : sta sa + 2 : lda #&30 : sta da + 2 : sta db + 2
-    ldx #0 : ldy #0
-.a  stx tmp
-.sa lda &8000, x : tax
+    ldx #0 : ldy #0                     ; (ldx #0 only keeps the bytes after where they were)
+.a
+.sa lda &8000 : tax                     ; the low byte steps with inc sa + 1, 0 again at the end
     lda NIBH, x
 .da sta &3000, y : iny
     txa : and #15 : tax : lda NIB, x
 .db sta &3000, y
-    ldx tmp : inx
+    inc sa + 1
     iny : bne a
     inc da + 2 : inc db + 2
-    txa : bne a
+    lda sa + 1 : bne a
     inc sa + 2
     lda sa + 2 : cmp #&a8 : bne a
     pla : sta &f4 : sta &fe30

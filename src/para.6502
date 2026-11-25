@@ -279,20 +279,22 @@ MACRO PASS base, n, lim
     clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
     lda dxl : sta DXL + base, x : lda dxh : sta DXH + base, x    ; (pushed: kept even if not decayed)
     lda dyl : sta DYL + base, x : lda dyh : sta DYH + base, x
+    ora dyl : ora dxl : ora dxh : bne farnz_c3   ; (d known here: the test below without its load)
+    bra farz_c3
 .far
     \ at home (a refresh): no decay, level 0
-    lda dxl : ora dxh : ora dyl : ora dyh : bne @+
+    lda dxl : ora dxh : ora dyl : ora dyh : bne farnz_c3
+.farz_c3
     lda pxh : sta PXH + base, x : lda pyh : sta PYH + base, x
     ldy rofs : lda LEVEL, y : sta lvl : jmp pixel
-.@
+.farnz_c3
     \ decay on its frame: d x 0.9609 (d -= d/32 + d/128: 2 frames of Push's 0.99^2); a step class
     \ of 2^n frames decays 2^(n-1) times, and again for each track frame the time lock skipped,
     \ as one multiply by 0.9609^(2^i) (DFHi/DFLi), then p = o + d
     ldy dxh : lda STEPC, y : ldy dyh : and STEPC, y : sta dcls
     txa : eor frame : and dcls : beq ours : jmp decayed
 .ours
-    lda dcls : lsr a : cmp #3 : bcc dfi : lda #2  ; i = 0, 1, 2 (1, 2, 4 decays)
-.dfi
+    lda dcls : inc a : lsr a : lsr a    ; i = 0, 1, 2 (1, 2, 4 decays): (dcls 1, 3, 7 + 1) / 4
     ldy adv : cpy #2 : bcc dfset : inc a        ; (behind: twice, four times; at most 8)
     cpy #3 : bcc dfcap : inc a
 .dfcap
@@ -412,13 +414,13 @@ MACRO FPASS base, n, lim
     \ v at a quarter of the rate (docs/audit-speed-2026-11-25.md D): on its frame ((i + frame)
     \ and 3 = 0) 4 frames' worth, v += 8F, v -= 2 (v >> 7); SPAWNAT's offset keeps the force's timing
     txa : adc frame : and #3 : bne moved   ; (C clear: cpx lim, bcc)
-    clc : lda VXL + base, x : adc fx8 : sta vxl : lda VXH + base, x : adc fx8 + 1 : sta vxh
-    ldy vxh : lda SHL1, y : ldy vxl : ora SHR7, y : asl a : sta tmp
-    ldy vxh : lda ASR7, y : rol a : sta tmp2
+    clc : lda VXL + base, x : adc fx8 : sta vxl : tay : lda VXH + base, x : adc fx8 + 1 : sta vxh
+    lda SHR7, y : ldy vxh : ora SHL1, y : asl a : sta tmp
+    lda ASR7, y : rol a : sta tmp2
     sec : lda vxl : sbc tmp : sta VXL + base, x : lda vxh : sbc tmp2 : sta VXH + base, x
-    clc : lda VYL + base, x : adc fy8 : sta vyl : lda VYH + base, x : adc fy8 + 1 : sta vyh
-    ldy vyh : lda SHL1, y : ldy vyl : ora SHR7, y : asl a : sta tmp
-    ldy vyh : lda ASR7, y : rol a : sta tmp2
+    clc : lda VYL + base, x : adc fy8 : sta vyl : tay : lda VYH + base, x : adc fy8 + 1 : sta vyh
+    lda SHR7, y : ldy vyh : ora SHL1, y : asl a : sta tmp
+    lda ASR7, y : rol a : sta tmp2
     sec : lda vyl : sbc tmp : sta VYL + base, x : lda vyh : sbc tmp2 : sta VYH + base, x
 .moved
     \ o += v >> 5 (2 ticks of v / 64: v is 1/4096 px, o 1/64)
