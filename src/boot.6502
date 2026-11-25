@@ -1,0 +1,96 @@
+\ ******************************************************************
+\ *	boot.6502 - the packed disc's two loaders (tools/build.py, pass 2)
+\ ******************************************************************
+\ *	!BOOT (host, &7000): checks for a second processor (OSBYTE &EA); with
+\ *	none it says so and stops (PARA would load over the host's workspace
+\ *	at &0800 and hang). Then each ZX02-packed host file is *LOADed to
+\ *	&3000 and unpacked to its place: HOST, HOST2 and MUSIC in main RAM,
+\ *	the greets, text, tune and shapes straight into their sideways RAM
+\ *	banks (paged in at &FE30). Then *RUN PARA.
+\ *	PARA (co-processor, at the top of its memory): unpacks the
+\ *	co-processor's program to &0800 and enters it (para.6502 .start).
+\ *	The staging (&3000-&6FFF) and !BOOT itself are below the MODE 7
+\ *	screen; PARA's MODE 1 clears them after.
+\ ******************************************************************
+
+OSWRCH = &FFEE : OSBYTE = &FFF4 : OSCLI = &FFF7
+ROMSEL = &FE30 : ROMCOPY = &F4
+
+zxsrc = &70 : zxdst = &72 : zxofs = &74 : zxbit = &75 : zxwrk = &76   ; (the host's user zero page)
+idx = &78 : romsave = &79
+
+INCLUDE "lib/zx02depack.6502"
+INCLUDE "../build/packinfo.6502"     ; PK_* (tools/build.py): the files, PARA's load address
+
+STAGE = &3000
+
+SECTION Boot, org = &7000, load = &FFFF7000, exec = &FFFF7000, cmos = 1, filename = "!BOOT"
+.boot
+    lda #&EA : ldx #0 : ldy #&FF : jsr OSBYTE
+    txa : bne copro
+    ldx #0
+.msg
+    lda nocopro_msg, x : beq msgdone : jsr OSWRCH : inx : bne msg
+.msgdone
+    rts
+.copro
+    ldx #0
+.file
+    stx idx
+    ldy #0
+.name
+    lda pktab, x : sta ldcmd + 5, y : inx : iny : cpy #5 : bne name
+    ldx #LO(ldcmd) : ldy #HI(ldcmd) : jsr OSCLI
+    ldx idx
+    lda pktab + 5, x : sta zxdst : lda pktab + 6, x : sta zxdst + 1
+    lda pktab + 7, x : bmi mainram  ; (&FF: main RAM)
+    ldy ROMCOPY : sty romsave
+    sta ROMCOPY : sta ROMSEL        ; the bank, at &8000-&BFFF
+.mainram
+    lda #LO(STAGE) : sta zxsrc : lda #HI(STAGE) : sta zxsrc + 1
+    jsr zx_unpack
+    ldx idx
+    lda pktab + 7, x : bmi unpaged
+    lda romsave : sta ROMCOPY : sta ROMSEL
+.unpaged
+    txa : clc : adc #8 : tax : cpx #PK_N * 8 : bne file
+    ldx #LO(runpara) : ldy #HI(runpara) : jmp OSCLI
+
+.zx_unpack
+    ZX02_DEPACKER
+
+.ldcmd
+    EQUS "LOAD ????? FFFF3000", 13
+.runpara
+    EQUS "RUN PARA", 13
+.pktab                              ; name (5, space padded), where (2), bank (&FF main RAM)
+    PK_TABLE
+.nocopro_msg
+    EQUB 22, 7
+    EQUS 13, 10, 129, 141, "PUSH", 13, 10, 129, 141, "PUSH", 13, 10, 10
+    EQUS "This demo needs a BBC Master Turbo:", 13, 10
+    EQUS "the 65C102 second processor.", 13, 10, 10
+    EQUS "Switch it on with *CONFIGURE TUBE", 13, 10
+    EQUS "and press CTRL-BREAK, then", 13, 10
+    EQUS "SHIFT-BREAK to run the demo.", 13, 10, 10, 0
+.boot_end
+ENDSECTION
+ASSERT boot_end <= &7C00            ; the MODE 7 screen
+ASSERT STAGE + PK_STAGE_MAX <= &7000
+
+SECTION ParaStub, org = PK_PARA_LOAD, cmos = 1, filename = "PARA"
+.stub
+    lda #LO(pdata) : sta zxsrc : lda #HI(pdata) : sta zxsrc + 1
+    lda #LO(PK_PARA_DEST) : sta zxdst : lda #HI(PK_PARA_DEST) : sta zxdst + 1
+    jsr zx_unpack_p
+    ldx #7                          ; (its zero page back to 0, as PARA expects it)
+.z  stz zxsrc, x : dex : bpl z
+    jmp PK_PARA_EXEC
+.zx_unpack_p
+    ZX02_DEPACKER
+.pdata
+    INCBIN "../build/pk/PARA.zx02"
+.stub_end
+ENDSECTION
+ASSERT stub_end <= &F800            ; the 65C102's client ROM
+ASSERT PK_PARA_LOAD >= PK_PARA_DEST + PK_PARA_SIZE   ; unpacked below its stream

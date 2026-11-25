@@ -89,7 +89,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda ACCCON : ora #8 : sta ACCCON    ; Y: HAZEL at &C000
     ldx #0
 .@  lda &0900, x : sta &c000, x : inx : bne @-
-    lda #&24 : ldx #&00 : ldy #&80 : sec   ; the ring page, the tune at &8000, loop
+    lda #&c1 : ldx #&00 : ldy #&80 : sec   ; the ring (HAZEL &C100-&C8FF), the tune at &8000, loop
     jsr MUSIC_INIT
     lda ACCCON : and #&f7 : sta ACCCON
     pla : sta &f4 : sta &fe30
@@ -385,31 +385,7 @@ ENDSECTION
 
 ASSERT end <= &2000                 ; the music player (src/music.asm) from &2000
 
-\ !BOOT: the host checks for a second processor (OSBYTE &EA) before it *RUNs PARA there; with
-\ none, PARA would load over the host's workspace at &0800 and hang. Loaded at &7000, below the
-\ MODE 7 screen and clear of everything (HOST takes &0E00 only after this has gone).
-SECTION Boot, org = &7000, load = &FFFF7000, exec = &FFFF7000, cmos = 1, filename = "!BOOT"
-.boot
-    lda #&EA : ldx #0 : ldy #&FF : jsr OSBYTE
-    txa : beq nocopro
-    ldx #LO(runpara) : ldy #HI(runpara) : jmp OSCLI
-.nocopro
-    ldx #0
-.@  lda nocopro_msg, x : beq @+ : jsr OSWRCH : inx : bne @-
-.@  rts
-.runpara
-    EQUS "RUN PARA", 13
-.nocopro_msg
-    EQUB 22, 7
-    EQUS 13, 10, 129, 141, "PUSH", 13, 10, 129, 141, "PUSH", 13, 10, 10
-    EQUS "This demo needs a BBC Master Turbo:", 13, 10
-    EQUS "the 65C102 second processor.", 13, 10, 10
-    EQUS "Switch it on with *CONFIGURE TUBE", 13, 10
-    EQUS "and press CTRL-BREAK, then", 13, 10
-    EQUS "SHIFT-BREAK to run the demo.", 13, 10, 10, 0
-ENDSECTION
-
-\ the music: the player at &2000 (src/music.asm), its ring at &2400; the tune at &8000 in bank 4,
+\ the music: the player at &2000 (src/music.asm), its ring in HAZEL at &C100; the tune at &8000 in bank 4,
 \ its tail (TUNEB, loaded at &0900) copied on into HAZEL at &C000
 SECTION Music, org = &2000, load = &FFFF2000, exec = &FFFF2000, filename = "MUSIC"
     INCBIN "../build/MUSIC"

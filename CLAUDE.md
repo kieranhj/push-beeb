@@ -41,8 +41,9 @@ jsbeeb via `JSBEEB_SRC=D:/beeb/third-party/jsbeeb-latest/src`; a Master fits the
 - Push on the A5000 (ARM3) holds 50 Hz; on the A3000 it drops frames, and its motion ticks per
   frame while its script waits in fields - record on the A5000 (the designed choreography).
 - The spike: 480 grid particles at 24.4 fps free-running, 22.3 locked (PLAN.md step 1 table).
-- Boot (Toob / Rose recipe): !BOOT is the co-processor's program; it *LOADs HOST to FFFF0E00,
-  points the host's WRCHV at it (OSWORD 6) and sends one character; the host clears the Tube's
+- Boot (Toob / Rose recipe): !BOOT (host, src/boot.6502) checks for the co-processor and unpacks
+  the host's files (ZX02), then *RUNs PARA, which unpacks the co-processor's program; that
+  points the host's WRCHV at HOST (OSWORD 6) and sends one character; the host clears the Tube's
   interrupt enables (&0F to &FEE0), drains, says &A5 on R4 first, the co-processor acks. (The
   Tube host's &0406 action 4 never returns - it drops into its idle loop.)
 

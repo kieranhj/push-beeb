@@ -585,26 +585,10 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
     ldx #0
 .vdu
     lda vdu_init, x : jsr OSWRCH : inx : cpx #vdu_init_end - vdu_init : bne vdu
-    \ the sideways RAM files (the greets and text: tools/assets.py; the tune): each *LOADed into
-    \ the host's screen (black now) and copied to its bank by OSWORD &42 - *SRLOAD from a co-
-    \ processor took 35 s for these 38 KB in jsbeeb (OSWORD &42 from co-processor memory hangs)
-    ldx #0
-.srfile
-    stx tmp
-    lda srtab, x : sta srcmd + 5 : lda srtab + 1, x : sta srcmd + 6   ; the name's two letters
-    lda srtab + 2, x : sta srcmd + 7
-    ldx #LO(srcmd) : ldy #HI(srcmd) : jsr OSCLI
-    ldx tmp
-    lda srtab + 3, x : sta swblk + 5 : lda srtab + 4, x : sta swblk + 6     ; length
-    lda srtab + 5, x : sta swblk + 7                                      ; bank
-    lda srtab + 6, x : sta swblk + 8 : lda srtab + 7, x : sta swblk + 9     ; sideways address
-    lda #&42 : ldx #LO(swblk) : ldy #HI(swblk) : jsr OSWORD
-    lda tmp : clc : adc #8 : tax : cpx #5 * 8 : bne srfile
+    \ HOST, HOST2, MUSIC and the sideways files are in place already: !BOOT (boot.6502) unpacked
+    \ them on the host before it ran us; these two sit in the OS's pages and come last
     ldx #LO(cmd_tuneb) : ldy #HI(cmd_tuneb) : jsr OSCLI
-    ldx #LO(cmd_music) : ldy #HI(cmd_music) : jsr OSCLI
-    ldx #LO(cmd_host2) : ldy #HI(cmd_host2) : jsr OSCLI
     ldx #LO(cmd_ball) : ldy #HI(cmd_ball) : jsr OSCLI
-    ldx #LO(cmd_load) : ldy #HI(cmd_load) : jsr OSCLI
     lda #&0e : sta owblk : lda #LO(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
     lda #&0f : sta owblk : lda #HI(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
     lda #0 : jsr OSWRCH             ; the host enters HOST and never comes back
@@ -1109,27 +1093,10 @@ INCLUDE "../build/counts.6502"           ; the emitters' EINTn, ESTEPn (tools/tr
 .trkbuf
 TRKBUF = trkbuf
 \ the boot's strings and blocks, used only before the first chunk is unpacked over them
-.cmd_load
-    EQUS "LOAD HOST FFFF0E00", 13
-.srcmd                              ; LOAD <name> FFFF3000 (the name patched: 3 letters + padding)
-    EQUS "LOAD ???   FFFF3000", 13
-.swblk                              ; OSWORD &42: write to sideways RAM from host &3000
-    EQUB &80 : EQUD &FFFF3000 : EQUW 0 : EQUB 0 : EQUW 0
-INCLUDE "../build/sizes.6502"
-.srtab                              ; name (3 letters: files SR1-SR4), length, bank, address
-    EQUS "SR1" : EQUW SIZE_GREETS1 : EQUB 5 : EQUW &8000
-    EQUS "SR2" : EQUW SIZE_GREETS2 : EQUB 6 : EQUW &8000
-    EQUS "SR3" : EQUW SIZE_TEXTS : EQUB 5 : EQUW &A800
-    EQUS "SR4" : EQUW SIZE_TUNEA : EQUB 4 : EQUW &8000
-    EQUS "SR5" : EQUW SIZE_SHAPES : EQUB 7 : EQUW &8000
 .cmd_tuneb
     EQUS "LOAD TUNEB FFFF0900", 13
-.cmd_host2
-    EQUS "LOAD HOST2 FFFF2C00", 13
 .cmd_ball
     EQUS "LOAD BALL FFFF0A00", 13
-.cmd_music
-    EQUS "LOAD MUSIC FFFF2000", 13
 .owblk                              ; OSWORD 6: write a byte of host memory (addr, byte)
     EQUB &0e, &02, &ff, &ff, 0
 .oswpoke
