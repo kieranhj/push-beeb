@@ -162,12 +162,14 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     ldy #8 : and (a1), y : sta (a1), y
     lda EMB, x : and (a2), y : sta (a2), y
 .@  jmp particle
+.ecommand_a5a
+    jmp command
 
 \ ---- the stream in EOR (a buffer holding greets): draw and erase alike ----
 .eparticle
     RD
-    cmp #&30 : bcs @+ : jmp command
-.@  tax                             ; column + &30, then the row: the address (lever H)
+    cmp #&30 : bcc ecommand_a5a
+    tax                             ; column + &30, then the row: the address (lever H)
     RD : tay
     clc : lda ROWLO, y : adc COLLO - &30, x : sta a1
     lda PROWH, y : adc COLHI - &30, x   ; (bit 7: line 2 is the next character row)

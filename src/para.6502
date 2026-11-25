@@ -904,9 +904,10 @@ ENDIF
 {
     lda expn : bpl @+ : eor #&ff : inc a
 .@  sec : sbc #1 : tay              ; k - 1 shifts
-    lda sc0 : sta tmp : lda sc1 : sta tmp2 : lda sc2 : sta tmp3
-.sh lsr tmp3 : ror tmp2 : ror tmp
+    lda sc0 : sta tmp : lda sc1 : sta tmp2 : lda sc2   ; (the top byte shifts in A)
+.sh lsr a : ror tmp2 : ror tmp
     dey : bne sh
+    sta tmp3
     lda expn : bmi down
     clc : lda sc0 : adc tmp : sta sc0 : lda sc1 : adc tmp2 : sta sc1 : lda sc2 : adc tmp3 : sta sc2
     rts
