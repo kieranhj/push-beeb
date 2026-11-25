@@ -437,11 +437,11 @@ MACRO FPASS base, n, lim
     jmp bounds
 .slow
     \ p = o + d; the push
-    lda DXL + base, x : sta dxl : lda DXH + base, x : sta dxh
-    lda DYL + base, x : sta dyl : lda DYH + base, x : sta dyh
-    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
-    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
-    lda pxh : sec : sbc bx0 : cmp bxw : bcs far
+    lda DYL + base, x : sta dyl : clc : adc OYL + base, x : sta pyl
+    lda DYH + base, x : sta dyh : adc OYH + base, x : sta pyh
+    lda DXL + base, x : sta dxl : clc : adc OXL + base, x : sta pxl
+    lda DXH + base, x : sta dxh : adc OXH + base, x : sta pxh
+    sec : sbc bx0 : cmp bxw : bcs far
     lda pyh : sec : sbc by0 : cmp byw : bcs far
     sec : lda bxl : sbc pxl : sta exl : lda bxh : sbc pxh : sta exh
     sec : lda byl : sbc pyl : sta eyl : lda byh : sbc pyh : sta eyh
@@ -517,7 +517,7 @@ MACRO FPASS base, n, lim
 .fdirtied
     txa : tay                       ; (the buffer's arrays through bhp, blp, bpp: (zp), Y)
     lda OUTH + base, x : cmp (bhp), y : bne changed
-    cmp #&ff : bne @+ : jmp next
+    bpl @+ : jmp next               ; OUTH = &ff (off) is the only value with bit 7 (columns &30-&7F)
 .@  lda OUTL + base, x : cmp (blp), y : bne changed
     lda OUTP + base, x : cmp (bpp), y : bne changed
     jmp next
