@@ -720,6 +720,12 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
 \ ---- the track: one frame ----
 .track_frame
 {
+    \ the end: the track's last frame read (the last chunk is not full - past it is the previous
+    \ chunk's bytes, which played back a credits frame and old particles before the loop: KC)
+    lda tframe : cmp #LO(TRACK_FRAMES) : bne notend
+    lda tframe + 1 : cmp #HI(TRACK_FRAMES) : bne notend
+    jmp theend
+.notend
     lda fleft : bne parse
     lda chunkno : cmp #TRACK_NCHUNKS : bcc unpack
     jmp theend                      ; the end: both buffers cleared, then from the top
@@ -801,6 +807,9 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
 \ the track's end (its palette faded to black): four frames with nothing in them - the engine
 \ takes the particles off both buffers, the host the text and the ball - then the loop
 .theend
+    lda skipping : beq endframe     ; (a frame the time lock skips is no frame of the end's:
+    rts                             ; they must reach the screen, both buffers)
+.endframe
     lda ending : bne endcount
     lda #4 : sta ending
 .endcount
