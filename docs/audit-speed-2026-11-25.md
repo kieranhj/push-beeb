@@ -169,3 +169,16 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
   is now at 25 Hz, or within 1-6 frames per 100 fields of it (it was 39-49). The co-processor now
   waits only 2-10% in the ball scenes, so it is the limit almost everywhere. E and D are next.
   Stuck-pixel check (bytes steady in one buffer only) matches the baseline: 0-3 bytes.
+
+- **E, done (2026-11-25).** The lerp takes larger steps by distance (decisions.md 11). The time
+  lock's skipped frames are made up in the decay: before, the morphs ran at the BBC's frame rate,
+  about half Push's speed, and that is what kept the logos and credits slow ("takes time to catch
+  up"). Results:
+  - the whole demo went from 2.99 to 2.79 fields a frame;
+  - the logos and credits, once settled, run at 31-49 frames per 100 fields (were 26-27);
+  - the morphs now keep Push's timing (PUSH formed at k 1300, "rhino" readable at k 5100);
+  - at the start of a morph, those scenes are slower: 16-19 (were 21-22). There every particle
+    is far from home, and the made-up decays add work. That is the remaining target for D-F.
+
+  The first try (the slow steps only below 4 px) gained almost nothing (2.99 to 2.98): in those
+  scenes nearly every particle is 16-64+ px from home. Leftover check: 0-1 bytes.

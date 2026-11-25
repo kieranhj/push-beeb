@@ -1,7 +1,7 @@
 """model.py - the 6502 grid engine's design (PLAN.md), at 25 Hz in its own numbers, scored against the
 original Push's recorded particles (tools/arc_record.py, work/rec). PLAN.md step 2.
 
-    python tools/model.py [work/rec] [--variant=fixed|float] [--decay=alt|every] [--track]
+    python tools/model.py [work/rec] [--variant=fixed|float] [--decay=alt|every|tail|steps] [--snap=PX] [--track]
     (--track: origins, ball, collider and shapes from tools/track.py's encoding alone - its check)
 
 Per 25 Hz frame k (Push's fields first + 2k, where Push has ticked twice):
@@ -27,6 +27,33 @@ sys.path.insert(0, __import__('os').path.dirname(__import__('os').path.abspath(_
 import rec as R     # noqa: E402
 
 FP = 65536.0
+SNAP = 1.0      # px: |d| below it snaps home (--snap)
+
+
+def decay_step(d, k, n, decay, fixed):
+    """one 25 Hz frame's decay: 'every' frame; 'alt' (the 6502's: d -= d/32 + d/128 on the
+    particle's alternate frames); 'tail' as alt, but below 4 px on both axes only on every 4th
+    frame, with two of those decays (the lerp's tail at a quarter of the work)"""
+    if decay == 'every':
+        return d * 0.99 ** 2
+    def dec(x):
+        return x - ((np.floor(x * 64 / 32) + np.floor(x * 64 / 128)) / 64 if fixed else x * (1 - 0.99 ** 4))
+    i = np.arange(n)
+    on = ((i ^ k) & 1) == 0
+    if decay == 'tail':
+        small = (np.abs(d) < 4).all(1)
+        on4 = ((i ^ k) & 3) == 0
+        twice = dec(dec(d))
+        return np.where((small & on4)[:, None], twice, np.where((~small & on)[:, None], dec(d), d))
+    if decay == 'steps':
+        # larger steps by distance: < 4 px every 8th frame (4 decays), < 16 px every 4th (2), else 2nd
+        m = np.abs(d).max(1)
+        on4 = ((i ^ k) & 3) == 0; on8 = ((i ^ k) & 7) == 0
+        d2 = dec(dec(d)); d4 = dec(dec(d2))
+        return np.where(((m < 4) & on8)[:, None], d4,
+               np.where(((m >= 4) & (m < 16) & on4)[:, None], d2,
+               np.where(((m >= 16) & on)[:, None], dec(d), d)))
+    return np.where(on[:, None], dec(d), d)
 
 
 def run_track(r, fixed, decay):
@@ -78,14 +105,9 @@ def run_track(r, fixed, decay):
             dist = np.hypot(e[:, 0], e[:, 1]); c = np.where(dist < cr, maxpush * (1 - dist / cr), 0)
             push = e * c[:, None]
         d = d - push
-        if decay == 'every':
-            d = d * 0.99 ** 2
-        else:
-            on = ((np.arange(n) ^ k) & 1) == 0
-            dec = (np.floor(d * 64 / 32) + np.floor(d * 64 / 128)) / 64 if fixed else d * (1 - 0.99 ** 4)
-            d = np.where(on[:, None], d - dec, d)
+        d = decay_step(d, k, n, decay, fixed)
         if fixed:
-            d = np.floor(d * 64) / 64; d[np.hypot(d[:, 0], d[:, 1]) < 1] = 0
+            d = np.floor(d * 64) / 64; d[np.hypot(d[:, 0], d[:, 1]) < SNAP] = 0
         pos = r['grid'][fr['field'] if 'field' in fr else frs[k]['field'], :tot, 0:2] / FP
         err = np.hypot(*((o + d)[:tot] - pos).T)
         scenes.setdefault(frs[k]['field'] // 1000, []).append(err)
@@ -100,6 +122,8 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     opts = {k[2:].split('=')[0]: k.split('=', 1)[1] for k in sys.argv[1:] if k.startswith('--') and '=' in k}
     variant = opts.get('variant', 'fixed'); decay = opts.get('decay', 'alt')
+    global SNAP
+    SNAP = float(opts.get('snap', 1))
     r = R.load(args[0] if args else 'work/rec')
     if '--track' in sys.argv:
         return run_track(r, variant == 'fixed', decay)
@@ -175,15 +199,10 @@ def main():
             c = np.where(dist < cr, maxpush * (1 - dist / cr), 0)
             push = e * c[:, None]
         d = d - push
-        if decay == 'every':
-            d = d * 0.99 ** 2
-        else:
-            on = ((np.arange(n) ^ k) & 1) == 0
-            dec = (np.floor(d * 64 / 32) + np.floor(d * 64 / 128)) / 64 if fixed else d * (1 - 0.99 ** 4)
-            d = np.where(on[:, None], d - dec, d)
+        d = decay_step(d, k, n, decay, fixed)
         if fixed:
             d = np.floor(d * 64) / 64
-            d[np.hypot(d[:, 0], d[:, 1]) < 1] = 0
+            d[np.hypot(d[:, 0], d[:, 1]) < SNAP] = 0
         model_pos = o + d
         err = np.hypot(*(model_pos[:tot] - pos[:tot]).T)
         sc = int(r['frame'][f] // 1500)
