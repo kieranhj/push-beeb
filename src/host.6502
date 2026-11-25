@@ -199,7 +199,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     jsr greets_load
 .@  jsr text_update
     ldx buf : lda ballr0, x : beq flip
-    jsr ball_load : jsr ball_eor
+    jsr ball_load : lda #&ff : jsr ball_put
 .flip
     \ 25 Hz: show it at the second field after the last flip (or the next, if late)
 .@  lda vcount : sec : sbc lastflip : cmp #2 : bcc @-
@@ -220,13 +220,19 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 \ the ball: erase this buffer's old one first (EOR: exact, whatever was drawn since), keep the new
 .ballcmd
     ldx buf : lda ballr0, x : beq @+
-    jsr ball_load : jsr ball_eor
+    jsr ball_load : lda #0 : jsr ball_put
 .@  ldx buf
     RD : sta ballxl0, x : RD : sta ballxh0, x
     RD : sta ballyl0, x : RD : sta ballyh0, x
     RD : sta ballr0, x
     jmp (ploop)
 
+\ the ball into this buffer: A = &FF draw, 0 erase. Solid (on top of the particles), or by EOR
+\ where the buffer holds greets (an erase then restores the letters exactly: decision 8)
+.ball_put
+    ldx buf : ldy gb, x : bne @+
+    sta bmode : jmp disc
+.@  jmp ball_eor
 .ball_load                          ; X = buffer
     lda ballxl0, x : sta cxl : lda ballxh0, x : sta cxh
     lda ballyl0, x : sta cyl : lda ballyh0, x : sta cyh
@@ -487,6 +493,112 @@ TREP = 4
 .host2_end
 ENDSECTION
 ASSERT host2_end <= NIBH
+
+\ ---- the ball, solid (docs/audit-speed-2026-11-25.md, lever A): a filled circle of colour 3,
+\ drawn (bmode &FF: OR, so it sits on top of the particles) or cleared to 0 (bmode 0). Per row:
+\ hw = CIRC[r * 32 + |dy|]; with v0 = p - hw + 32 and v1 = p + hw + 32 (p = cx & 3), the byte
+\ columns are cb - 8 + (v >> 2) and the edge pixels v & 3; the bytes between by an unrolled fill.
+\ (BALL is loaded at &0A00 by the boot: the cassette / RS423 buffers, unused.)
+bcb8 = &B0 : bp = &B1 : bmode = &B2 : bdy = &B3 : brows = &B4 : by = &B5
+blm = &B6 : brm = &B7 : bc0 = &B8 : bnb = &B9
+SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filename = "BALL"
+.dout
+    rts
+.disc
+{
+    lda cr : cmp #32 : bcc @+ : lda #31 : sta cr
+.@
+    \ the columns: cb = cx >> 2 (signed; cx -64 .. 383, else no part of it shows)
+    lda cxh : beq cxok : cmp #1 : beq cxok
+    cmp #&ff : bne dout : lda cxl : cmp #&c0 : bcc dout
+.cxok
+    lda cxl : and #3 : clc : adc #32 : sta bp     ; p + 32
+    lda cxl : sta tmp : lda cxh : cmp #&80 : ror a : ror tmp : cmp #&80 : ror a : ror tmp
+    lda tmp : sec : sbc #8 : sta bcb8
+    \ the rows: y = max(cy - r, 0) .. min(cy + r, 255)
+    sec : lda cyl : sbc cr : sta yl : lda cyh : sbc #0 : sta yh
+    clc : lda cyl : adc cr : sta x1l : lda cyh : adc #0 : sta x1h   ; (x1: the bottom row)
+    bmi dout                         ; all above the top
+    lda yh : beq top : bpl dout      ; all below the bottom
+    stz yl                          ; (clipped at the top)
+.top
+    lda x1h : beq @+ : lda #255 : sta x1l
+.@  lda x1l : sec : sbc yl : bcs rowsok : rts
+.rowsok
+    inc a : sta brows
+    lda yl : sta by : sec : sbc cyl : sta bdy   ; dy of the first row (-r .. r)
+    lda cr : lsr a : lsr a : lsr a : clc : adc #HI(CIRC) : sta circp + 2
+    lda cr : asl a : asl a : asl a : asl a : asl a : sta x0l      ; (r * 32) mod 256
+.row
+    lda bdy : bpl @+ : eor #&ff : inc a
+.@  ora x0l : tay
+.circp
+    lda CIRC, y : sta hw
+    \ the left edge: v0 = p - hw + 32
+    lda bp : sec : sbc hw : tax
+    and #3 : tay : lda LMASK, y : sta blm
+    txa : lsr a : lsr a : clc : adc bcb8 : bpl @+   ; c0
+    lda #&ff : sta blm : lda #0                      ; (clipped at the left)
+.@  cmp #80 : bcs next                              ; all right of the screen
+    sta bc0
+    \ the right edge: v1 = p + hw + 32
+    lda bp : clc : adc hw : tax
+    and #3 : tay : lda RMASK, y : sta brm
+    txa : lsr a : lsr a : clc : adc bcb8 : bmi next  ; c1 (all left of the screen)
+    cmp #80 : bcc @+
+    lda #&ff : sta brm : lda #79                     ; (clipped at the right)
+.@  sec : sbc bc0 : sta bnb
+    \ the address: ROW[y] + COL[c0]
+    ldy by : ldx bc0
+    clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
+    lda bnb : bne wide
+    lda blm : and brm : ldy #0 : jsr edge
+    bra next
+.wide
+    lda blm : ldy #0 : jsr edge
+    lda bnb : dec a : beq last
+    asl a : asl a : sta tmp                          ; the fill's entry: FILLEND - 4 x (bytes)
+    lda #LO(fillend) : sec : sbc tmp : sta fj + 1 : lda #HI(fillend) : sbc #0 : sta fj + 2
+    lda bmode
+.fj jsr fillend
+.last
+    lda bnb : asl a : asl a : asl a : tay
+    lda brm : jsr edge
+.next
+    inc by : inc bdy
+    dec brows : beq out : jmp row
+.out
+    rts
+\ A = the mask, Y = the byte's offset: colour 3 ORed in, or cleared to 0
+.edge
+    bit bmode : bpl clear
+    ora (a1), y : sta (a1), y : rts
+.clear
+    eor #&ff : and (a1), y : sta (a1), y : rts
+\ the middle bytes (A = &FF or 0): entered at fillend - 4k to store k of them, at 8k .. 8
+.fill
+    ldy #128 : sta (a1), y
+    ldy #120 : sta (a1), y
+    ldy #112 : sta (a1), y
+    ldy #104 : sta (a1), y
+    ldy #96 : sta (a1), y
+    ldy #88 : sta (a1), y
+    ldy #80 : sta (a1), y
+    ldy #72 : sta (a1), y
+    ldy #64 : sta (a1), y
+    ldy #56 : sta (a1), y
+    ldy #48 : sta (a1), y
+    ldy #40 : sta (a1), y
+    ldy #32 : sta (a1), y
+    ldy #24 : sta (a1), y
+    ldy #16 : sta (a1), y
+    ldy #8 : sta (a1), y
+.fillend
+    rts
+}
+.ball_end
+ENDSECTION
+ASSERT ball_end <= &0C00
 
 \ the greets and the credits text, in sideways RAM (tools/assets.py); the co-processor *SRLOADs them
 SECTION Greets1, org = &8000, load = &FFFF8000, exec = &FFFF8000, filename = "SR1"

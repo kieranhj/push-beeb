@@ -157,3 +157,15 @@ put the letters back from the map.
 free-particle scenes up by ~1.6x. E brings the steady grid scenes up by 1.2-1.4x. Together they
 leave the logos and credits (needing 1.7-2.4x) and the wind tunnel (2.2-2.5x) close to 25 Hz but
 probably short. That is where F (a few scenes at ~350 particles) and the grind come in.
+
+## Results
+
+- **A, done (2026-11-25).** The ball is solid, drawn on top of the particles, and table-driven
+  (`disc`, BALL at &0A00, 407 bytes). It stays EOR over the greets. Measured at k 1300:
+  - the ball's share of host time fell from ~18% to 7%;
+  - the co-processor's wait fell from 16.8% to 8.7%.
+
+  The whole demo went from 3.09 to 2.99 fields a frame. The opening grid with the ball (k 100-900)
+  is now at 25 Hz, or within 1-6 frames per 100 fields of it (it was 39-49). The co-processor now
+  waits only 2-10% in the ball scenes, so it is the limit almost everywhere. E and D are next.
+  Stuck-pixel check (bytes steady in one buffer only) matches the baseline: 0-3 bytes.

@@ -545,6 +545,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "!BOOT"
     ldx #LO(cmd_tuneb) : ldy #HI(cmd_tuneb) : jsr OSCLI
     ldx #LO(cmd_music) : ldy #HI(cmd_music) : jsr OSCLI
     ldx #LO(cmd_host2) : ldy #HI(cmd_host2) : jsr OSCLI
+    ldx #LO(cmd_ball) : ldy #HI(cmd_ball) : jsr OSCLI
     ldx #LO(cmd_load) : ldy #HI(cmd_load) : jsr OSCLI
     lda #&0e : sta owblk : lda #LO(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
     lda #&0f : sta owblk : lda #HI(HOST_ENTRY) : sta owblk + 4 : jsr oswpoke
@@ -1013,6 +1014,8 @@ INCLUDE "../build/sizes.6502"
     EQUS "LOAD TUNEB FFFF0900", 13
 .cmd_host2
     EQUS "LOAD HOST2 FFFF2C00", 13
+.cmd_ball
+    EQUS "LOAD BALL FFFF0A00", 13
 .cmd_music
     EQUS "LOAD MUSIC FFFF2000", 13
 .owblk                              ; OSWORD 6: write a byte of host memory (addr, byte)

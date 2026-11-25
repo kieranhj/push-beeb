@@ -2,7 +2,7 @@
 //
 //   node tools/prof_para.mjs [build/push.ssd] [--samples=40000] [--at=K] [--by=label] [--cpu=host]
 //
-// --cpu=host: the host instead (sections Host and Host2; the music player at &2000-&2BFF, the MOS
+// --cpu=host: the host instead (sections Host, Host2 and Ball; the music player at &2000-&2BFF, the MOS
 // and its interrupt code at &8000 up, and the rest by region).
 // --at=K: start sampling once the co-processor's track frame (&70) reaches K. --by=label: add up
 // by the nearest label above each line (a routine or a macro's local label) instead of by line.
@@ -21,7 +21,7 @@ const SAMPLES = num(opt.samples, 40000);
 const lst = readFileSync("build/push.lst", "utf8").split(/\r?\n/);
 const HOST = opt.cpu === "host";
 // the listing lines of the sections profiled (Para, or Host + Host2)
-const secs = HOST ? ["SECTION Host,", "SECTION Host2"] : ["SECTION Para"];
+const secs = HOST ? ["SECTION Host,", "SECTION Host2", "SECTION Ball"] : ["SECTION Para"];
 const body = [];
 for (const name of secs) {
     const i = lst.findIndex((l) => l.includes(name));
