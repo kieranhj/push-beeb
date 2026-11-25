@@ -261,7 +261,7 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
     24-26 -> 38-44, the ball's emitter 28-35 -> 47-50, the morph starts 23-26 -> 42-46 (settled
     37 -> 49-50), the greets rain 26-30 -> 44-50, the credits 25-31 -> 42-50.
   - Per-shape subsets were tried first: even in every shape, but the rank pairing between shapes
-    sent particles on new paths and the morphs lost Push's swirls (work/compare_counts.png). One
+    sent particles on new paths and the morphs lost Push's swirls (work/sw/compare_counts.png). One
     subset per chain, even in all its shapes at once, keeps Push's paths exactly; the speed is
     the same (2.177 vs 2.175).
   - Still under 45: the wind tunnel (38-44, ~170 particles: ~1200 co-processor cycles each, worth
