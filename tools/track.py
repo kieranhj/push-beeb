@@ -183,7 +183,8 @@ COARSE = {
 LOGO = {1: 225}                      # the PUSH logo (vertices) after the coarse opening: n
 THIN = {7: 0.35, 8: 0.5}
 EMIT = {3: 0.45, 4: 0.5, 6: 0.38}     # the emitters (configs): the fraction of Push's spawns kept
-BALL = 0.8                           # the drawn ball's radius x this (the collider, which pushes, is Push's)
+BALL = 0.8                           # the drawn ball's radius x this (decisions.md 15)
+COLL = 0.8                           # the collider's (its push) radius x this (decisions.md 16)
 
 
 def shape_xy(f):
@@ -234,7 +235,7 @@ def thin(frs, table):
             f['total_n'] = len(keep)
     n = None                          # the chain's n on its frames' total
     for f in frs:
-        f['ballr'] = int(round(f['ballr'] * BALL))
+        f['ballr'] = int(round(f['ballr'] * BALL)); f['collr'] = int(round(f['collr'] * COLL))
         if f['shape'] is not None:
             n = f.get('total_n')
         if f['total'] and n is not None:

@@ -300,3 +300,8 @@ probably short. That is where F (a few scenes at ~350 particles) and the grind c
     that becomes live at a morph): 177, 176, 176, 168, as Push's own 489, 490, 490, 480 fall.
   - The demo 2.034 fields a frame (2.031 before); stuck-pixel check 0 bytes at fields 1500,
     4000, 7000, 9720; work/sw/compare_counts6.png and shapes_coarse.png.
+
+- **The collider x 0.8 (2026-11-25, KC's trial; decisions.md 16).** 2.034 -> 2.028 fields a
+  frame; the ball scenes +1 frame per 100 fields at most (fewer particles pushed, fewer full
+  paths: 93 -> 90 a frame at k 1000). Stuck-pixel check 0 bytes at four points;
+  work/sw/compare_coll.png.
