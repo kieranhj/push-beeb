@@ -71,7 +71,53 @@ against an identical copy over all 5,100 frames.
 The co-processor's tables (`tables_para.6502`) and track follow its code, page-aligned: code that
 grows moves them by whole pages, which the measurement sees.
 
-## Not yet done
+## The annotations
 
-See the prep report in the conversation (2026-11-25): the co-processor's annotation, the dry
-gate and the negative control.
+- **Host** (`GRIND_CPU=host`): `tools/analyse.py annotate` is sound (1,266 instructions, 0.3 s of
+  range analysis) once tools/baron_dbg.py reads Baron's anonymous `.@` labels (the kit's copy
+  does not: it lost its place after the first `.@` and placed 31 of 1,454 statements).
+- **Co-processor** (`GRIND_CPU=para`): the whole-program range analysis does not finish. At the
+  default budget it passed 21 GB in 25 minutes (stopped); at a tenth (`RANGES_BUDGET=300000`)
+  it reached 2,717 of 3,968 instructions in 153 s and says NOT sound. Its windows are therefore
+  PLAIN (`tools/grind_lines.py --plain`): the source and the measured cycles a line, no dataflow
+  facts - the optimisers reason from the source, the skeptics check, the gate proves.
+- **Macro bodies**: the debug file credits a macro's whole expansion to its CALL line, and the
+  co-processor's hot code is all in macros (PASS, FPASS, SHAPEPASS). `tools/grind_lines.py`
+  writes `build/<cpu>/linemap.json` (each instruction to the line that wrote it, a macro's own
+  lines summing every expansion; baron_dbg.py keeps that line as `body`), which grind.py reads in
+  place of the debug file (`grind_config.LINEMAP`).
+
+## Windows (2026-11-25, bench build)
+
+| CPU | windows | cycles a frame in them | 50% / 90% / 99% of those in the hottest |
+|---|---|---|---|
+| co-processor | 46 (40 ran) | 90,133 of 90,526 | 4 / 16 / 26 |
+| host | 14 (12 ran) | 28,805 of 30,917 | 3 / 6 / 10 |
+
+The co-processor's hottest is PASS's body (lines 234-277, 17,162 cycles a frame); the host's
+the particle stream's loop (lines 96-173).
+
+## The gate, proved
+
+- Unchanged tree against HEAD (db71505): both checks pass, saved 0.0 on both CPUs (5.5 min with
+  the control's build in a worktree; 3.5 min after, the control cached).
+- Negative control, slower (two NOPs in the host's particle loop): both checks pass, the host
+  -205.2 cycles a frame, the co-processor 0.0 - `run` would reject it as slower.
+- Negative control, wrong (the particle's first line drawn with the second line's pattern):
+  twocpu compare fails, "host from frame 109", the co-processor unchanged.
+
+## Running a round (per CPU)
+
+```
+git switch -c grind-<date>
+python tools/build.py --bench
+GRIND_CPU=para python tools/grind_lines.py --plain     # host: tools/analyse.py annotate, then grind_lines.py
+node tools/twocpu.mjs profile build/bench/push.ssd --cpu para --out build/grind/para/pc.json
+GRIND_CPU=para GRIND_DIR=build/grind/para python tools/grind.py windows --profile build/grind/para/pc.json
+Workflow evaluate.workflow.js {round: "1p", windows: <slice>, cpu: "65C102 (BBC Master Turbo's
+  co-processor, 4 MHz)", listing: "build/bench/para.lst", windowDir: "build/grind/para/w",
+  threeSkepticsFrom: 50, notes: ...}
+GRIND_CPU=para GRIND_DIR=build/grind python tools/grind.py add build/grind/r1p
+GRIND_CPU=para GRIND_DIR=build/grind python tools/grind.py run       # in the background
+```
+The control is cached in build/grind/ctl-<commit>/ whichever CPU runs the gate.

@@ -16,6 +16,13 @@ const DIR = `build/grind/r${ROUND}`
 const CPU = args.cpu || 'the CPU the project CLAUDE.md "Target" names'
 const LISTING = args.listing || 'the build listing (CLAUDE.md "Build" names it)'
 const SKILL = '.claude/skills/beeb-micro-grind/SKILL.md'
+// push-beeb: the windows' directory (one per CPU: build/grind/<cpu>/w) and the project's notes for
+// every prompt (which CPU, what its windows carry, the gate's unit)
+const WDIR = args.windowDir || 'build/grind/w'
+const NOTES = args.notes ? `
+
+The project's notes for this round: ${args.notes}
+` : ''
 
 const VERDICT = {
   type: 'object',
@@ -34,9 +41,9 @@ const LENSES = [
   ['machine', `${CPU}. Is every opcode and addressing mode real on that CPU (an NMOS 6502 has none of the 65C02 additions; a 65C12 has no BBR/BBS/RMB/SMB/WAI/STP; 65C02 timings differ: decimal-mode ADC/SBC +1, RMW abs,X)? Recount the cycles of old and new for every path with page crossings (+1 on indexed and (zp),Y reads that cross a page; on a 65C02 writes always cost the full amount) and taken branches (+1, +1 more across a page), and the bytes. If the byte count changes, everything after it in the region moves: check in ${LISTING} whether a hot branch or indexed table read after it starts or stops crossing a page, and count that. Branch ranges. Self-modifying code: an operand that some other code writes (labels like name = * + 1, stores to label+1/+2 anywhere in the sources) must stay where those writes put their bytes, with the same meaning. Code read as data. The assembler's syntax and the CPU setting of the section.`],
   ['project', 'This project\'s rules (CLAUDE.md, and the skill\'s "The rules"). Does it touch a PROTECTED line (tools/grind_config.py PROTECT, PROTECT_BYTES), a generated source (GENERATED), data or a table, raster-timed code, or memory whose meaning other code relies on (zero page shared by several names; scratch another routine expects intact)? Does it run with a sideways bank paged (ROMSEL), with ANDY in, or with ACCCON\'s X bit set (then &3000-&7FFF reads shadow RAM), and does the new code still read and write the RAM the old did? Does it fit the free space of its region (the region\'s ASSERT, the project\'s room table)? Does the game still play exactly as before - same state, same screen, same sound - on paths the gate\'s checks (tools/grind_config.py CHECKS) never reach: the front end, game over, the end of the game, define keys, a death?'],
 ]
-const refutePrompt = (it, lens, path) => `You are a skeptic in the beeb-micro-grind skill (read ${SKILL}, "What a skeptic does", and the project's CLAUDE.md). Your lens: ${lens[0]}. ${lens[1]}
+const refutePrompt = (it, lens, path) => `You are a skeptic in the beeb-micro-grind skill (read ${SKILL}, "What a skeptic does", and the project's CLAUDE.md). Your lens: ${lens[0]}. ${lens[1]}${NOTES}
 
-The candidate is number ${it.i} (counting from 0) of the "candidates" array in ${DIR}/opt-${it.window}.json: read that file and take that element. Its "old" and "new" are the exact lines of ${it.file} (around line ${it.line}) it replaces and what replaces them, "claim" the cycles and bytes it says it saves, "equivalence" its argument that nothing else changes, "relies_on" what the argument assumes. The window file is build/grind/w/${it.window}.txt (the annotated lines; if it is gone, annotate again: tools/analyse.py annotate, then tools/grind.py windows --all). The other candidates in that file are alternatives to it or independent of it; judge only this one.
+The candidate is number ${it.i} (counting from 0) of the "candidates" array in ${DIR}/opt-${it.window}.json: read that file and take that element. Its "old" and "new" are the exact lines of ${it.file} (around line ${it.line}) it replaces and what replaces them, "claim" the cycles and bytes it says it saves, "equivalence" its argument that nothing else changes, "relies_on" what the argument assumes. The window file is ${WDIR}/${it.window}.txt (the annotated lines; if it is gone, annotate again: tools/analyse.py annotate, then tools/grind.py windows --all). The other candidates in that file are alternatives to it or independent of it; judge only this one.
 
 Try to REFUTE it: find a path, a state or a count where it is wrong. Read the source yourself; do not trust the argument or the annotations without checking them. If you are not sure it is right, it is refuted. Write {"refuted": ..., "reason": "...", "cycles_per_execution_recounted": n, "bytes_recounted": n} to ${path}, then return the same object with file_written set.`
 

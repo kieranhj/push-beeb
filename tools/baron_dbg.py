@@ -354,7 +354,9 @@ class Converter:
                 fr = stack[-1]
                 fr.cursor = i + 1
                 where = (fr.file, fr.stmts[i][0]) if fr.macro is None else None
+                body = (fr.file, fr.stmts[i][0])    # push-beeb: the line that wrote it, a macro's own too
             else:
+                body = None
                 fr = stack[-1]
                 where = None
                 if L.data:
@@ -384,7 +386,7 @@ class Converter:
                 kind = "insn" if L.is_instruction and len(L.data) <= 3 else "data"
                 e = dict(seg=seg_i, addr=L.addr, size=len(L.data),
                          elided=L.elided, text=t, kind=kind, outer=outer,
-                         depth=fr.depth, n=L.n)
+                         depth=fr.depth, n=L.n, body=body)
                 self.emits.append(e)
                 self.refs.append((t, list(scope_ids), ("emit", len(self.emits) - 1)))
                 end = L.addr + len(L.data)

@@ -21,8 +21,14 @@ assert CPU in ('para', 'host'), 'GRIND_CPU is para or host'
 # ---------------------------------------------------------------- where things are
 # tools/analyse.py annotate (GRIND_CPU set, --listing build/bench/<cpu>.lst --symbols
 # build/bench/<cpu>.json --disc build/bench/<cpu>.ssd) writes these, per CPU.
-ANNOTATED = f'build/{CPU}/annotated'
+# The co-processor's whole-program range analysis does not finish (21 GB at the default budget, NOT
+# sound at a tenth: docs/grind/README.md), so its windows are plain (tools/grind_lines.py --plain:
+# the source and the measured cycles, no dataflow facts). The host's annotate is sound.
+ANNOTATED = f'build/{CPU}/annotated' if CPU == 'host' else f'build/{CPU}/plain'
 DBG = f'build/{CPU}/dataflow-in/game.dbg'
+# Which line wrote each instruction, macro bodies included (tools/grind_lines.py): read in place of
+# DBG, which credits a macro's expansion to its call.
+LINEMAP = f'build/{CPU}/linemap.json'
 SOURCES = ('src/',)
 LEDGER_DIR = 'docs/grind'
 

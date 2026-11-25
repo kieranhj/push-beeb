@@ -122,6 +122,17 @@ def breaks_run(line):
 def read_dbg():
     """(source, line) -> [(segment name, run address, size)] from the debug file tools/analyse.py
     wrote (tools/baron_dbg.py's, in ld65's format)."""
+    lm = getattr(CFG, 'LINEMAP', None)       # push-beeb: tools/grind_lines.py (macro bodies' own lines)
+    if lm:
+        p = ROOT / lm
+        if not p.exists():
+            sys.exit(f'no {rel(p)}: run tools/grind_lines.py first')
+        out = {}
+        for k, v in json.loads(p.read_text()).items():
+            f, _, n = k.rpartition(':')
+            if f.startswith(SOURCES):
+                out[(f, int(n))] = [tuple(x) for x in v]
+        return out
     if not DBG.exists():
         sys.exit(f'no {rel(DBG)}: run tools/analyse.py annotate on the build first')
     files, segs, spans, out = {}, {}, {}, {}
