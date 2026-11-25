@@ -15,6 +15,8 @@ export const meta = {
 //   cpu        the CPU as the target has it, e.g. "65C12 (BBC Master 128)" or "NMOS 6502 (BBC Model B)"
 //   listing    the build's listing the windows came from, e.g. "build/game.lst"
 //   pairBelow  windows under this many cycles a pass share an optimiser in twos (default 20)
+//   skepticModels  {semantics|machine|project: model} (push-beeb; omitted: the session's model)
+//   abModel    push-beeb: also run the semantics and machine lenses on this model, uncounted (A/B)
 //   threeSkepticsFrom  claims of this many cycles a pass get the project lens too (default 5,
 //              tools/grind_config.py THREE_SKEPTICS_FROM)
 // LENSES is shared with refute.workflow.js word for word: change both.
@@ -120,10 +122,20 @@ const results = await pipeline(
     const cands = (res?.candidates ?? []).slice(0, 4 * batch.length)
     return parallel(cands.map((c, i) => () => {
       const lenses = (c.claim?.cycles_a_pass ?? 0) >= (args.threeSkepticsFrom ?? 5) ? LENSES : [LENSES[0], LENSES[1]]
-      return parallel(lenses.map(lens => () => agent(
+      // push-beeb: skepticModels {lens: model} (omitted: the session's); abModel runs the semantics and
+      // machine lenses again on that model too, into ab-<model>-skeptic-*.json and `ab` (not counted)
+      const SM = args.skepticModels || {}
+      const main = parallel(lenses.map(lens => () => agent(
         refutePrompt(c, lens, `${DIR}/skeptic-${c.window}-${i}-${lens[0]}.json`),
-        { label: `refute ${lens[0]} ${c.file}:${c.line}`, phase: 'Refute', schema: VERDICT })))
-        .then(votes => ({ ...c, skeptics: votes.filter(Boolean).map((v, j) => ({ lens: lenses[j][0], ...v })) }))
+        { label: `refute ${lens[0]} ${c.file}:${c.line}`, phase: 'Refute', schema: VERDICT,
+          ...(SM[lens[0]] ? { model: SM[lens[0]] } : {}) })))
+      const ab = args.abModel ? parallel([LENSES[0], LENSES[1]].map(lens => () => agent(
+        refutePrompt(c, lens, `${DIR}/ab-${args.abModel}-skeptic-${c.window}-${i}-${lens[0]}.json`),
+        { label: `ab ${args.abModel} ${lens[0]} ${c.file}:${c.line}`, phase: 'Refute', schema: VERDICT, model: args.abModel })))
+        : Promise.resolve([])
+      return Promise.all([main, ab]).then(([votes, abv]) => ({ ...c,
+        skeptics: votes.filter(Boolean).map((v, j) => ({ lens: lenses[j][0], ...v })),
+        ...(args.abModel ? { ab: abv.map((v, j) => v && ({ lens: [LENSES[0], LENSES[1]][j][0], model: args.abModel, ...v })).filter(Boolean) } : {}) }))
     }))
   },
 )
