@@ -134,7 +134,7 @@ ENDMACRO
 MACRO DMUL lo, hi
 {
     lda hi : bpl pos
-    sec : lda #0 : sbc lo : tay : lda #0 : sbc hi : sta hi   ; |d| = hi:Y (C clear: hi was negative)
+    lda #1 : sbc lo : tay : lda #0 : sbc hi : sta hi   ; |d| = hi:Y (C clear on entry, see .pos: 1 - lo - 1 = 0 - lo, same A and flags as sec : lda #0; C clear after: hi was negative)
     lda (fh), y : ldy hi : adc (fl), y : eor #&ff : sta lo : lda (fh), y : adc #0 : eor #&ff : sta hi
     inc lo : bne done : inc hi      ; -(|d| x DF / 256) = ~r + 1
     bra done
@@ -181,13 +181,17 @@ ENDMACRO
 MACRO REFRESH base, lim
 {
     ldx phase
+    jmp rtest_rf                    ; (the test at the bottom: one taken branch fewer a particle)
 .loop
-    cpx lim : bcc @+ : jmp done
-.@  ORIGIN base
-    lda #1 : sta FORCE + base, x
+    ORIGIN base
     txa : clc : adc #8 : tax
-    bcs done
+    bcs rwrap_rf                    ; (X was 248/249: only base 240 with lim1 250)
+    sta FORCE + base - 8, x         ; FORCE = X + 8 (8..255: nonzero, all PASS tests is beq)
+.rtest_rf
+    cpx lim : bcs done              ; (C = 0 into ORIGIN, as before)
     jmp loop
+.rwrap_rf
+    ror a : sta FORCE + base + 248, x   ; (C = 1, A = 0/1: A = &80, nonzero; old X = X + 248)
 .done
 }
 ENDMACRO
@@ -451,8 +455,8 @@ MACRO FPASS base, n, lim
     lda DYH + base, x : sta dyh : adc OYH + base, x : sta pyh
     lda DXL + base, x : sta dxl : clc : adc OXL + base, x : sta pxl
     lda DXH + base, x : sta dxh : adc OXH + base, x : sta pxh
-    sec : sbc bx0 : cmp bxw : bcs far
-    lda pyh : sec : sbc by0 : cmp byw : bcs far
+    sec : sbc bx0 : cmp bxw : bcs fnz_far
+    lda pyh : sec : sbc by0 : cmp byw : bcs fnz_far
     sec : lda bxl : sbc pxl : sta exl : lda bxh : sbc pxh : sta exh
     sec : lda byl : sbc pyl : sta eyl : lda byh : sbc pyh : sta eyh
     jsr push
@@ -460,6 +464,7 @@ MACRO FPASS base, n, lim
     clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
 .far
     lda dxl : ora dxh : ora dyl : ora dyh : bne @+ : jmp bounds
+.fnz_far                            ; (from slow's box tests: d is non-zero - slow from bcc has d = 0 but o, so p, in the box)
 .@  txa : eor frame : lsr a : bcc @+ : jmp stored
 .@  DECAY dxl, dxh, pxl, pxh
     DECAY dyl, dyh, pyl, pyh
@@ -935,8 +940,13 @@ ENDIF
 .scale_step
 {
     lda expn : bpl @+ : eor #&ff : inc a
-.@  sec : sbc #1 : tay              ; k - 1 shifts
+.@  cmp #10 : bcs ss_byte_s1        ; k >= 10 (Push's 12 and 13): a byte move, then k - 9 shifts
+    sbc #0 : tay                    ; (C = 0) k - 1 shifts
     lda sc0 : sta tmp : lda sc1 : sta tmp2 : lda sc2   ; (the top byte shifts in A)
+    bra sh
+.ss_byte_s1
+    sbc #9 : tay                    ; (C = 1) k - 9 (>= 1) shifts of s >> 8
+    lda sc1 : sta tmp : lda sc2 : sta tmp2 : lda #0    ; (s >> 8: the top byte 0)
 .sh lsr a : ror tmp2 : ror tmp
     dey : bne sh
     sta tmp3
