@@ -260,9 +260,7 @@ MACRO PASS base, n, lim
 .fullfar_mv
     lda DXL + base, x : sta dxl : lda DXH + base, x : sta dxh
     lda DYL + base, x : sta dyl : lda DYH + base, x : sta dyh
-    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
-    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
-    jmp far
+    jmp ours                        ; d != 0 and its frame (farb, its dcls test): far's tests would pass; p = o + d is made after the decay
 .full
     inc mv : bne @+ : inc mv + 1         ; (measurement: the full path's count)
 .@
@@ -303,11 +301,11 @@ MACRO PASS base, n, lim
     asl a : adc #HI(DFH0) : sta fh + 1 : inc a : sta fl + 1
     DMUL dxl, dxh
     DMUL dyl, dyh
-    clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
-    clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
-    \ under 2 px it snaps home (and p = o)
+    clc : lda dxl : sta DXL + base, x : adc OXL + base, x : sta pxl : lda dxh : sta DXH + base, x : adc OXH + base, x : sta pxh
+    clc : lda dyl : sta DYL + base, x : adc OYL + base, x : sta pyl : lda dyh : sta DYH + base, x : adc OYH + base, x : sta pyh
+    \ under 2 px it snaps home (and p = o); d is stored already, so not snapping skips .keep
     lda dxh : ora dyh : beq small
-    cmp #&ff : bne keep
+    cmp #&ff : bne decayed
 .small
     SNAPAXIS dxl, dxh
     SNAPAXIS dyl, dyh
@@ -362,13 +360,17 @@ MACRO PASS base, n, lim
     lda OUTL + base, x : cmp (blp), y : bne changed
     lda xf : cmp (bpp), y : bne changed
     jmp next
-.off
-    lda OUTH + base, x : cmp #&ff : beq delta   ; already off: OUTH is &ff, nothing to store
+.offon_d1                           ; it was on: now off (both buffers to erase)
     lda #2 : sta DIRTY + base, x
     lda #&ff : sta OUTH + base, x : sta LCOL + base, x
-.@                                  ; (from the beq: OUTH is &ff already)
+    bra delta
+.done_d1
+    jmp done
+.off
+    lda OUTH + base, x : cmp #&ff : bne offon_d1   ; already off: OUTH is &ff, nothing to store
 .delta
-    lda DIRTY + base, x : bne @+ : jmp next    ; both buffers have it
+    lda DIRTY + base, x : bne @+    ; both buffers have it: .next inlined
+    inx : cpx #n : beq done_d1 : jmp particle
 .@  dec DIRTY + base, x
     txa : tay                       ; (the buffer's arrays through bhp, blp, bpp: (zp), Y)
     lda OUTH + base, x : cmp (bhp), y : bne changed
@@ -501,18 +503,20 @@ MACRO FPASS base, n, lim
     cmp #255 : bne @+ : jmp off
 .@  sta yb
     cmp LY + base, x : bne fcy_new     ; y moved (the common case)
-    ldy pxl : lda SHR6, y : ora lvl : sta xf
+    ldy pxl : lda SHR6, y : ora lvl    ; (xf: LY = yb already on this path)
     cmp OUTP + base, x : bne addr
     lda colb : cmp LCOL + base, x : beq delta  ; (LCOL = &ff while off: never a column)
-    bra addr
+    bra faddr_lcol                     ; (OUTP = xf, LY = yb already)
 .fcy_new
-    ldy pxl : lda SHR6, y : ora lvl : sta xf
+    sta LY + base, x                   ; (A = yb)
+    ldy pxl : lda SHR6, y : ora lvl    ; xf
 .addr
+    sta OUTP + base, x                 ; (A = xf; LY = yb by here)
+.faddr_lcol
     lda #1 : sta DIRTY + base, x    ; (2, less this frame's buffer: delta's dec done here)
-    lda colb : sta LCOL + base, x : lda yb : sta LY + base, x
-    lda xf : sta OUTP + base, x
     ldy yb : clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
-    ldy yb : lda PROWH, y : ldy colb : adc PCOLH, y : sta OUTH + base, x
+    tya : sta LCOL + base, x           ; (Y = colb; C kept)
+    lda PCOLH, y : ldy yb : adc PROWH, y : sta OUTH + base, x
     bra fdirtied
 .off
     lda OUTH + base, x : cmp #&ff : beq delta    ; (already off: A = &ff, OUTH unchanged)
