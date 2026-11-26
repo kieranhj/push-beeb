@@ -125,23 +125,26 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .@  bmi wrap                        ; the address, hi (bit 7: line 2 is the next character row)
     sta a1 + 1
     RD : sta a1                     ; then lo (the co-processor makes it: lever H undone)
-    RD : bmi erase
-    tax                             ; the pattern in X (the column is dead)
+.prd_acd
+    bit R1S : bmi prdok_acd         ; RD, but into X: the pattern (bit 7: erase)
+    jsr rdwait : bra prd_acd
+.prdok_acd
+    ldx R1D : bmi erase
     lda (a1) : ora PA1, x : sta (a1)
     ldy #1
     lda (a1), y : ora PA2, x : sta (a1), y
     lda PB1, x : beq particle
     ldy #8 : ora (a1), y : sta (a1), y
-    lda PB2, x : ldy #9 : ora (a1), y : sta (a1), y
+    lda PB2, x : iny : ora (a1), y : sta (a1), y
     jmp particle
 .erase
-    and #&7f : tax                  ; (X: the pattern - dead at particle and every command)
-    lda (a1) : and EM, x : sta (a1)
+    \ X: the pattern + &80, so the tables are read from - &80 (X dead at particle and every command)
+    lda (a1) : and EM - &80, x : sta (a1)
     ldy #1
-    lda (a1), y : and EM, x : sta (a1), y
-    lda EMB, x : cmp #&ff : bne @+ : jmp particle
-.@  ldy #8 : and (a1), y : sta (a1), y
-    lda EMB, x : iny : and (a1), y : sta (a1), y
+    lda (a1), y : and EM - &80, x : sta (a1), y
+    lda PB1 - &80, x : beq particle ; no second byte (PB1 is 0 exactly where EMB is &ff)
+    lda EMB - &80, x : ldy #8 : and (a1), y : sta (a1), y
+    lda EMB - &80, x : iny : and (a1), y : sta (a1), y
     jmp particle
 .wrap
     \ line 2 is the next character row: a2 = a1 + 633
@@ -169,15 +172,17 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 
 \ ---- the stream in EOR (a buffer holding greets): draw and erase alike ----
 .eparticle
+    ldy #1                          ; (Y = 1 for the loop's second byte: RD, rdwait, gidle and irq keep Y)
+.eploop_6664
     RD
+    bmi ewrap                       ; the address, hi (bit 7: line 2 is the next character row)
     cmp #&30 : bcc ecommand_a5a
-    bpl @+ : jmp ewrap              ; the address, hi (bit 7: line 2 is the next character row)
-.@  sta a1 + 1
+    sta a1 + 1
     RD : sta a1                     ; then lo
     RD : and #&7f : tax             ; the pattern in X (dead after: eparticle and command set X)
     lda (a1) : eor PA1, x : sta (a1)
-    ldy #1 : lda (a1), y : eor PA2, x : sta (a1), y
-    lda PB1, x : beq eparticle
+    lda (a1), y : eor PA2, x : sta (a1), y
+    lda PB1, x : beq eploop_6664    ; (Y still 1)
     ldy #8 : eor (a1), y : sta (a1), y
     lda PB2, x : iny : eor (a1), y : sta (a1), y
     jmp eparticle
@@ -286,17 +291,16 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 {
     lda cr : cmp #32 : bcc @+ : lda #31 : sta cr
 .@  lda #0 : sec : sbc cr : sta dyi        ; dy = -r
+    lda cr : lsr a : lsr a : lsr a : clc : adc #HI(CIRC) : sta circp + 2  ; CIRC + r * 32: hi
+    lda cr : asl a : asl a : asl a : asl a : asl a : sta ber_lo + 1      ; ... lo (|dy| <= r < 32 fills its low 5 bits)
+    \ y = cy + dy, the first row's (16-bit; the screen's y down: cy is already screen y); from the
+    \ first row drawn on, every row is on the screen (yh 0, which nothing after reads): yl + 1 a row
+    sec : lda cyl : sbc cr : sta yl : lda cyh : sbc #0 : bne ber_off
 .row
-    \ y = cy - dy (16-bit; the screen's y down: cy is already screen y)
-    ldx #0 : lda dyi : bpl @+ : ldx #&ff
-.@  stx tmp
-    clc : lda cyl : adc dyi : sta yl : lda cyh : adc tmp : sta yh
-    bne nextrow                     ; above the top or below the bottom
-    \ the half-width
-    lda dyi : bpl @+ : eor #&ff : inc a
-.@  sta tmp
-    lda cr : asl a : asl a : asl a : asl a : asl a : ora tmp : tay      ; r * 32 + |dy| (r < 8)
-    lda cr : lsr a : lsr a : lsr a : clc : adc #HI(CIRC) : sta circp + 2  ; (r * 32) >> 8
+    \ the half-width: CIRC[r * 32 + |dy|]
+    lda dyi : bpl ber_lo : eor #&ff : inc a
+.ber_lo
+    ora #0 : tay                    ; (the operand: (r * 32) mod 256)
 .circp
     lda CIRC, y : sta hw
     \ x0 = cx - hw, x1 = cx + hw, clipped to 0..319
@@ -316,9 +320,18 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .@  jsr span
 .nextrow
     lda dyi : cmp cr : beq done
-    inc dyi : jmp row
+    inc dyi : inc yl : bne row      ; y = 256: this row and every later one below the bottom
 .done
     rts
+.ber_off                            ; the first row off the screen, A = its y hi
+    bpl done                        ; below the bottom: so is every row
+    inc a : bne done                ; 257 or more rows above the top: more than there are
+    sec : sbc yl : beq done         ; k = -y, the rows to line 0 (yl = 0: 256, too many)
+    sta tmp
+    lda cr : asl a : cmp tmp : bcc done     ; 2r rows after the first: line 0 not among them
+    lda tmp : sbc cr : sta dyi      ; (C = 1) line 0's dy = k - r
+    stz yl
+    jmp row
 }
 
 \ EOR colour 3 over pixels x0..x1 (0..319) of line yl
@@ -742,39 +755,30 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
     bit bmode : bpl edges           ; drawn: its span kept for the clear
     ldy bsi : sta SAH, y : lda a1 : sta SAL, y
-    lda blm : sta SLM, y : lda brm : sta SRM, y : lda bnb : sta SNB, y
-    inc bsi
-.edges
-    lda bnb : beq bnarrow
-    lda blm                                          ; the left edge, at a1: colour 3 ORed in, or cleared to 0
-    bit bmode : bpl blclr
-    ora (a1) : sta (a1) : bra bldone
-.blclr
-    eor #&ff : and (a1) : sta (a1)
-.bldone
-    lda bnb : dec a : beq last
-    asl a : asl a : eor #&ff : adc #LO(bfillend + 1)  ; the fill's entry: FILLEND - 4 x (bytes) (C = 0: bytes < 64)
-    sta fj + 1                                       ; (its high byte stays HI(bfillend): one page)
-    lda bmode
-.fj jsr bfillend
-.last
-    lda bnb : asl a : asl a : asl a : tay
-    lda brm                                          ; the right edge, at a1 + 8 x bnb
-    bit bmode : bpl brclr
-    ora (a1), y : sta (a1), y
+    inc bsi : lda brm : sta SRM, y
+    lda bnb : asl a : asl a : asl a : tax : sta SNB, y : beq dnarrow    ; X = 8 x bnb (kept as the span's)
+    lda blm : sta SLM, y : ora (a1) : sta (a1)       ; drawn: the left edge, at a1, colour 3 ORed in
+    txa : lsr a : eor #&ff : adc #LO(bfillend + 5)   ; the fill's entry: FILLEND - 4 x (bytes) (C = 0)
+    sta dfj + 1                                      ; (its high byte stays HI(bfillend): one page)
+    lda #&ff
+.dfj jsr bfillend
+    txa : tay
+    lda brm : ora (a1), y : sta (a1), y              ; the right edge, at a1 + 8 x bnb
 .next
     inc by : inc bdy
     dec brows : beq out
 .nj jmp row                         ; (row, or rrow replaying)
-.brclr
-    eor #&ff : and (a1), y : sta (a1), y : bra next
-.bnarrow                                             ; one byte: both edges' masks in it
-    lda blm : and brm : sta brm : bra last
+.dnarrow                                             ; one byte: both edges' masks in it
+    lda blm : sta SLM, y : and brm : ora (a1) : sta (a1) : bra next
 .out
     bit bmode : bpl @+              ; drawn: the spans kept (bsi - 64 x buffer: at most 63)
     ldx buf : lda bsi : and #63 : sta BCNT, x
 .@  rts
-\ the clear by the spans: the same edges and fill, A = bmode = 0
+.edges                                               ; a clear by computing (bmode = 0)
+    lda bnb : asl a : asl a : asl a : tax : lda blm : cpx #0 : bne cleft
+.cnarrow                                             ; one byte, cleared: both edges' masks in it
+    and brm : eor #&ff : and (a1) : sta (a1) : bra next
+\ the clear by the spans: the same edges and fill, cleared to 0 (SNB holds 8 x the middle bytes)
 .replay
     lda BCNT, x : beq out : sta brows
     txa : lsr a : ror a : lsr a : sta bsi   ; buffer x 64
@@ -782,8 +786,16 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
 .rrow
     ldy bsi : inc bsi
     lda SAL, y : sta a1 : lda SAH, y : sta a1 + 1
-    lda SLM, y : sta blm : lda SRM, y : sta brm : lda SNB, y : sta bnb
-    jmp edges
+    lda SRM, y : sta brm
+    lda SLM, y : ldx SNB, y : beq cnarrow
+.cleft                                               ; the left edge cleared (A = blm, X = 8 x bnb)
+    eor #&ff : and (a1) : sta (a1)
+    txa : lsr a : eor #&ff : adc #LO(bfillend + 5) : sta cfj + 1
+    lda #0
+.cfj jsr bfillend
+    txa : tay
+    lda brm : eor #&ff : and (a1), y : sta (a1), y
+    jmp next
 }
 .ball_end
 ENDSECTION
