@@ -788,15 +788,27 @@ ENDIF
 .parse
     inc tframe : bne @+ : inc tframe + 1
 .@  dec fleft
-    jsr tbyte : sta flags
-    lda flags : and #F_BALL : beq @+
-    jsr tbyte : jsr delta4 : clc : adc ballx : sta ballx : txa : adc ballx + 1 : sta ballx + 1
-    jsr tbyte : jsr delta4 : clc : adc bally : sta bally : txa : adc bally + 1 : sta bally + 1
+    lda (tp) : inc tp : bne tbf_g01b : inc tp + 1      ; (tbyte, inline)
+.tbf_g01b sta flags : and #F_BALL : beq @+
+    lda (tp) : inc tp : bne tb1_g01b : inc tp + 1      ; (tbyte, inline)
+.tb1_g01b asl a : ldx #0 : bcc ds1_g01b : ldx #&fe   ; (delta4, inline: X = A * 4 >> 8, signed)
+.ds1_g01b asl a : bcc dc1_g01b : inx : clc            ; (C = bit 6: 0 needs no clc)
+.dc1_g01b adc ballx : sta ballx : txa : adc ballx + 1 : sta ballx + 1
+    lda (tp) : inc tp : bne tb2_g01b : inc tp + 1      ; (tbyte, inline)
+.tb2_g01b asl a : ldx #0 : bcc ds2_g01b : ldx #&fe   ; (delta4, inline: X = A * 4 >> 8, signed)
+.ds2_g01b asl a : bcc dc2_g01b : inx : clc            ; (C = bit 6: 0 needs no clc)
+.dc2_g01b adc bally : sta bally : txa : adc bally + 1 : sta bally + 1
 .@  lda flags : and #F_BALLABS : beq @+
     jsr tbyte : sta ballx : jsr tbyte : sta ballx + 1 : jsr tbyte : sta bally : jsr tbyte : sta bally + 1
 .@  lda flags : and #F_COLL : beq @+
-    jsr tbyte : jsr delta4 : clc : adc bxl : sta bxl : txa : adc bxh : sta bxh
-    jsr tbyte : jsr delta4 : clc : adc byl : sta byl : txa : adc byh : sta byh
+    lda (tp) : inc tp : bne tb3_g01b : inc tp + 1      ; (tbyte, inline)
+.tb3_g01b asl a : ldx #0 : bcc ds3_g01b : ldx #&fe   ; (delta4, inline: X = A * 4 >> 8, signed)
+.ds3_g01b asl a : bcc dc3_g01b : inx : clc            ; (C = bit 6: 0 needs no clc)
+.dc3_g01b adc bxl : sta bxl : txa : adc bxh : sta bxh
+    lda (tp) : inc tp : bne tb4_g01b : inc tp + 1      ; (tbyte, inline)
+.tb4_g01b asl a : ldx #0 : bcc ds4_g01b : ldx #&fe   ; (delta4, inline: X = A * 4 >> 8, signed)
+.ds4_g01b asl a : bcc dc4_g01b : inx : clc            ; (C = bit 6: 0 needs no clc)
+.dc4_g01b adc byl : sta byl : txa : adc byh : sta byh
 .@  lda flags : and #F_COLLABS : beq @+
     jsr tbyte : sta bxl : jsr tbyte : sta bxh : jsr tbyte : sta byl : jsr tbyte : sta byh
 .@  lda flags : and #F_RADII : beq @+
@@ -944,19 +956,29 @@ ENDIF
 .rsa1 adc #0 : sta tmp2 : tya                 ; adc #sc1
 .rsa2 adc #0 : tay                            ; adc #sc2
     bcs rsclamp                     ; r x s past 255 (not taken: C = 0 for the next add)
-    sta RS, x                       ; the integer part
+    sta RS, x                       ; the integer part (r even)
+    inx
+.rsodd                              ; (two steps a pass round the loop: r odd here, entered at r = 1)
+    lda tmp
+.rsb0 adc #0 : sta tmp : lda tmp2             ; adc #sc0 (written by build_rs)
+.rsb1 adc #0 : sta tmp2 : tya                 ; adc #sc1
+.rsb2 adc #0 : tay                            ; adc #sc2
+    bcs rsclamp
+    sta RS, x
     inx : bne rsloop
     rts
 .build_rs
     stz tmp : lda #&80 : sta tmp2 : stz RS     ; 0.5 (rounding), 8.16 in Y.tmp2.tmp; RS[0] = 0
-    lda sc0 : sta rsa0 + 1 : lda sc1 : sta rsa1 + 1 : lda sc2 : sta rsa2 + 1
+    lda sc0 : sta rsa0 + 1 : sta rsb0 + 1 : lda sc1 : sta rsa1 + 1 : sta rsb1 + 1
+    lda sc2 : sta rsa2 + 1 : sta rsb2 + 1
     ldy #0 : ldx #1 : clc
-    bra rsloop
+    bra rsodd
 .rsclamp
 {
-    lda #255
-.l2 sta RS, x : inx : bne l2
-.@  rts
+    txa : lsr a : lda #255 : bcc rcpair       ; X even: two at a time
+    sta RS, x : inx : beq rcdone              ; X odd: one first
+.rcpair sta RS, x : sta RS + 1, x : inx : inx : bne rcpair
+.rcdone rts
 }
 
 \ CR[i] (i = the distance in half pixels) = 128 + max(0, 64 maxpush (1 - (i/2) / R)), from
@@ -964,17 +986,26 @@ ENDIF
 .build_cr
 {
     ldy collr
-    lda #LO(19825) : sta tmp : lda #HI(19825) : sta tmp2   ; 77.44 x 256
-    ldx #0
+    lda #LO(19825) : sta tmp                   ; 77.44 x 256: the lo byte in tmp, the hi in Y
+    lda CRSTEPL, y : sta crsl + 1 : lda CRSTEPH, y : sta crsh + 1
+    ldy #HI(19825) : ldx #0 : sec              ; C = 1: no borrow yet (the value >= 0)
 .loop
-    lda tmp2 : bmi zero
-    clc : adc #128 : sta CR, x
-    sec : lda tmp : sbc CRSTEPL, y : sta tmp : lda tmp2 : sbc CRSTEPH, y : sta tmp2
+    tya : eor #&80 : sta CR, x                 ; 128 + hi (hi < 128)
+    lda tmp
+.crsl sbc #0 : sta tmp : tya                   ; sbc #CRSTEPL[collr] (written above)
+.crsh sbc #0 : tay                             ; sbc #CRSTEPH[collr]
+    bcc zero                                   ; a borrow: below 0 (every step < 32768 + the value)
     inx : bne loop
+.crend
+    sty tmp2 : ldy collr                       ; (tmp2 and Y left as before)
     rts
 .zero
-    lda #128
-.@  sta CR, x : inx : bne @-
+    inx : beq crend
+    sty tmp2 : ldy collr
+    txa : lsr a : lda #128 : bcc crpair        ; X even: two at a time
+    sta CR, x : inx : beq crfin                ; X odd: one first
+.crpair sta CR, x : sta CR + 1, x : inx : inx : bne crpair
+.crfin
     rts
 }
 
