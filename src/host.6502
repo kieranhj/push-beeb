@@ -522,32 +522,50 @@ ENDIF
 .gt SKIP 2 : .gq0 SKIP 2 : .gq1 SKIP 2 : .gspl SKIP 2 : .gsph SKIP 2
 
 \ ---- text: Push's credits (tools/assets.py: TEXTS in bank 5 at &A800, ORed in colour 3) ----
-\ This buffer's text brought up to date: moved or changed, the old block is cleared and the new
-\ drawn whole; else TREP of its rows are drawn again (the particles' erases leave holes in it).
+\ The credits are wiped in and out where Push slides them (KC 2026-11-26, decision 21): drawn
+\ always where Push holds them (y -110, TNY), showing only the rows Push's slide has on the screen
+\ at its y (-tncur): 128 - tncur - TOP of them, 0 .. H. A buffer draws or clears the rows between
+\ what it shows and that; held, TREP of its rows are drawn again (the particles' erases leave holes).
 TREP = 4
+TNY = 110
 .text_update
 {
     ldx buf
-    lda tcur : cmp tb, x : bne changed
-    lda tncur : cmp tnb, x : bne changed
+    ldy tcur : beq none
+    sec : lda #128 : sbc tncur : sec : sbc TEXT_TOP, y : bpl @+
+.none
+    lda #0
+.@  cmp TEXT_H, y : bcc @+ : lda TEXT_H, y
+.@  sta tvis
+    lda #TNY : sta tny
+    lda tcur : cmp tb, x : beq same
+    lda tb, x : beq @+                  ; another text: the old one's rows off
+    sta tid : stz tr0 : lda tnb, x : sta tnr : stz tmode
+    jsr text_block : ldx buf
+.@  lda tcur : sta tb, x : stz tnb, x : stz trep, x
+.same
     lda tcur : beq out
-    sta tid : lda tncur : sta tny
-    lda trep, x : sta tr0 : lda #TREP : sta tnr : lda #1 : sta tmode
-    jsr text_block
-    ldx buf : lda trep, x : clc : adc #TREP : ldy tcur : cmp TEXT_H, y : bcc @+ : lda #0
+    sta tid
+    lda tvis : cmp tnb, x : beq hold : bcc less
+    sec : sbc tnb, x : sta tnr          ; more of it: rows tnb .. tvis - 1 drawn
+    lda tnb, x : sta tr0 : lda #1 : sta tmode
+    lda tvis : sta tnb, x
+    jmp text_block
+.less
+    sta tr0                             ; less: rows tvis .. tnb - 1 cleared
+    lda tnb, x : sec : sbc tvis : sta tnr : stz tmode
+    lda tvis : sta tnb, x : stz trep, x
+    jmp text_block
+.hold
+    lda tnb, x : beq out                ; held: rows trep .. (TREP of them, to tnb) again
+    sec : sbc trep, x : cmp #TREP : bcc @+ : lda #TREP
+.@  sta tnr
+    lda #1 : sta tmode
+    lda trep, x : sta tr0 : clc : adc #TREP : cmp tnb, x : bcc @+ : lda #0
 .@  sta trep, x
+    jmp text_block
 .out
     rts
-.changed
-    lda tb, x : beq @+
-    sta tid : lda tnb, x : sta tny
-    stz tr0 : lda #255 : sta tnr : stz tmode
-    jsr text_block
-.@  ldx buf : lda tcur : sta tb, x : lda tncur : sta tnb, x : stz trep, x
-    lda tcur : beq out
-    sta tid : lda tncur : sta tny
-    stz tr0 : lda #255 : sta tnr : lda #1 : sta tmode
-    jmp text_block
 }
 
 \ text tid at y = -tny: its rows tr0 .. tr0 + tnr - 1 (to its height), drawn (tmode 1) or cleared
@@ -600,7 +618,8 @@ TREP = 4
 
 .gcur SKIP 1 : .gb SKIP 2                   ; the greets asked for (bit 7: a clearing frame); in each buffer
 .tcur SKIP 1 : .tncur SKIP 1                ; the text asked for, its -y
-.tb SKIP 2 : .tnb SKIP 2 : .trep SKIP 2     ; in each buffer: the text, its -y, the next row to redo
+.tb SKIP 2 : .tnb SKIP 2 : .trep SKIP 2     ; in each buffer: the text, its rows shown, the next row to redo
+.tvis SKIP 1                                ; the rows the slide has on the screen
 .tid SKIP 1 : .tny SKIP 1 : .tr0 SKIP 1 : .tnr SKIP 1 : .tmode SKIP 1
 .tw SKIP 1 : .tcol SKIP 1 : .ty SKIP 2
 .host2_end

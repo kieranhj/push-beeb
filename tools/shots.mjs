@@ -24,6 +24,8 @@ s.keyDown(K.SHIFT); s.reset(true); await s.runFrames(50); s.keyUp(K.SHIFT);
 const tube = cpu.tube;
 const shown = () => cpu.readmem(0x7d) | (cpu.readmem(0x7e) << 8);
 const tframe = () => tube.memory[0x70] | (tube.memory[0x71] << 8);
+// the boot: the PARA stub uses &70-&77 while it unpacks (CLAUDE.md)
+for (let g = 0; !(tube.memory[0x800] === 0xa2 && tframe() < 100) && g < 2000; g++) await s.runFrames(1);
 let fields = 0, f0 = null, t0 = null;
 for (const k of frames) {
     let guard = 0;

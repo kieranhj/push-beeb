@@ -169,6 +169,20 @@ def frames(r):
 TAU = 2 * math.pi
 
 
+# Greets 2 is wiped off (XORed out, decision 20) before the credits, not over them (KC 2026-11-26,
+# decision 22): Push cuts it at k4823, where the credits begin; the track drops it GLEAD frames
+# earlier, the wipe's length measured in jsbeeb (tools/shots.mjs).
+GLEAD = 24
+
+
+def greets_lead(frs):
+    g2 = [bool(f['mode'] & MODE_G2) for f in frs]
+    for i, f in enumerate(frs):
+        if g2[i] and not all(g2[i + 1:i + 1 + GLEAD]):       # it ends within GLEAD frames
+            f['mode'] &= ~MODE_G2
+    return frs
+
+
 def make_circle(R, S):           # rows top down, x_offset = circledat's (floor sqrt((R + 0.5)^2 - y^2))
     pts = []
     for j in range(2 * R + 1):
@@ -403,7 +417,7 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     opts = {k[2:].split('=')[0]: k.split('=', 1)[1] for k in sys.argv[1:] if k.startswith('--') and '=' in k}
     r = R.load(args[0] if args else 'work/rec')
-    frs = frames(r)
+    frs = greets_lead(frames(r))
     push = opts.get('counts') == 'push'
     if not push:
         frs = thin(frs, THIN)

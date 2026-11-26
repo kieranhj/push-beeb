@@ -15,6 +15,8 @@ import { readFileSync } from "node:fs";
 const SYMS = readFileSync("build/push.json", "utf8");
 const symv = (name) => { const key = `"${name}": {"value": `; const i = SYMS.indexOf(key); return parseInt(SYMS.slice(i + key.length), 10); };
 const OUTH = symv("OUTH");
+// the boot: the PARA stub uses &70-&77 while it unpacks (CLAUDE.md)
+for (let g = 0; !(T[0x800] === 0xa2 && k() < 100) && g < 2000; g++) await s.runFrames(1);
 let seg = null; const rows = [];
 const B = 100;
 for (let f = 0; f < 11300; f++) {
