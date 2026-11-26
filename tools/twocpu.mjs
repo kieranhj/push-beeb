@@ -152,7 +152,9 @@ async function profile(disc) {
     const waits = waitRanges(disc.replace(/\.ssd$/, ".lst"), CPU);
     if (CPU === "host") {           // the 25 Hz lock: flip's spin, up to its BCC back
         const FLIP = need(sym.host, "flip");
-        waits.push([FLIP, FLIP + 11]);
+        waits.push([FLIP, sym.host.has("flipnow") ? need(sym.host, "flipnow") : FLIP + 11]);
+        // RD's wait once round (host.6502 rdwait: the stall count and the greets' idle work)
+        if (sym.host.has("rdwait")) waits.push([need(sym.host, "rdwait"), need(sym.host, "rdwait_end")]);
     }
     const inWait = (pc) => waits.some(([a, b]) => pc >= a && pc < b);
     const FL = need(sym.para, "frame_loop"), FC = need(sym.para, "frame");

@@ -60,6 +60,8 @@ const cpu = s._machine.processor, K = keyNames(), tube = cpu.tube;
 s.loadDisc(disc);
 s.keyDown(K.SHIFT); s.reset(true); await s.runFrames(50); s.keyUp(K.SHIFT);
 await s.runFrames(300);
+// (the PARA stub's zero page reads as a large frame number while it unpacks: wait for the demo first)
+while (!(tube.memory[0x800] === 0xa2 && tube.memory[0x70] >= 2 && tube.memory[0x70] < 20 && tube.memory[0x71] === 0)) await s.runFrames(1);
 if (opt.at) while ((tube.memory[0x70] | (tube.memory[0x71] << 8)) < num(opt.at, 0)) await s.runFrames(25);
 const hist = new Map();
 for (let i = 0; i < SAMPLES; i++) {

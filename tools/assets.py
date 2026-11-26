@@ -3,10 +3,10 @@
     python tools/assets.py          # -> build/GREETS1, GREETS2, TEXTS, build/assets_host.6502
 
 GREETS1/2 (sideways banks 5 and 6 at &8000): Push's own 1 bpp art (data/gfx/greetz_1_alt.png,
-greetz_2_alt.png, white on black - what its greetz1/2 are made from), as a nibble map in MODE 1
-screen order: screen byte o (o = address - &3000) is nibble o of the map (byte o >> 1, the high
-nibble for even o), bit 3 - k = pixel k; NIB[n] (the host) turns a nibble into colour-3 pixels.
-The host draws a screen from it, and a particle's erase puts back the pixels it covered.
+greetz_2_alt.png, white on black - what its greetz1/2 are made from), as runs of the MODE 1 screen
+bytes (colour 3): runs [address - 1 hi, lo, n] then n bytes (n <= 32; a gap of up to 2 black bytes
+carried inside a run), a 0 the end. 78% of each screen is black: the host XORs a page in or out a slice a frame under the
+particles (decision 20), where a nibble map took 13 fields a buffer to expand.
 
 TEXTS (bank 5 at &A800): the credits (Push's text 5 'code', 6 'music', 7 'presented at Revision
 2024'), cut from the reference capture (work/ref) where Push holds them still (y -110): a pixel is
@@ -44,6 +44,59 @@ def nibble_map(path):
     return bytes(out)
 
 
+def screen_bytes(path):
+    """the MODE 1 screen (20,480 bytes from &3000) of a 1 bpp 320 x 256 picture, white -> colour 3"""
+    a = np.asarray(Image.open(path).convert('L')) > 127          # 256 x 320
+    out = bytearray(20480)
+    for o in range(20480):
+        row, rem = divmod(o, 640)
+        col, line = divmod(rem, 8)
+        y = row * 8 + line
+        out[o] = sum(mk(k) for k in range(4) if a[y, col * 4 + k])
+    return bytes(out)
+
+
+RUNMAX = 32                       # bytes a run at most (the host's idle work takes two at a time)
+
+
+def runs(scr):
+    """scr's lit bytes as runs: [hi, lo, n] (the run's screen address less 1: the host's abs,Y base
+    for Y = n .. 1) then its n bytes; a gap of up to 2 black bytes carried inside a run; hi 0 ends"""
+    out, i, n = bytearray(), 0, len(scr)
+    while True:
+        while i < n and scr[i] == 0:
+            i += 1
+        if i >= n:
+            break
+        k = i
+        while k < n and k - i < RUNMAX:
+            if scr[k]:
+                k += 1
+                continue
+            g = k                                  # a gap: carried if short and the run goes on
+            while g < n and not scr[g] and g - k < 3:
+                g += 1
+            if g < n and scr[g] and g - k <= 2 and g - i < RUNMAX:
+                k = g
+                continue
+            break
+        base = 0x3000 + i - 1
+        out += bytes([base >> 8, base & 255, k - i]) + scr[i:k]
+        i = k
+    return bytes(out + bytes([0]))
+
+
+def unruns(z):
+    """runs() back to the screen (the check)"""
+    scr, p = bytearray(20480), 0
+    while z[p]:
+        d = (z[p] << 8 | z[p + 1]) + 1 - 0x3000
+        ln = z[p + 2]
+        scr[d:d + ln] = z[p + 3:p + 3 + ln]
+        p += 3 + ln
+    return bytes(scr)
+
+
 def text_mask(frames):
     acc = None
     for k in frames:
@@ -58,8 +111,13 @@ def text_mask(frames):
 
 def main():
     os.makedirs('build', exist_ok=True)
-    open('build/GREETS1', 'wb').write(nibble_map(os.path.join(PUSH, 'greetz_1_alt.png')))
-    open('build/GREETS2', 'wb').write(nibble_map(os.path.join(PUSH, 'greetz_2_alt.png')))
+    for i in (1, 2):
+        scr = screen_bytes(os.path.join(PUSH, f'greetz_{i}_alt.png'))
+        z = runs(scr)
+        assert unruns(z) == scr, f'greets {i}: the runs do not give the screen back'
+        assert len(z) <= 10240, f'greets {i}: {len(z)} bytes overrun the slot'
+        open(f'build/GREETS{i}', 'wb').write(z)
+        print(f'greets {i}: {len(z)} bytes of runs, {sum(1 for b in scr if b)} lit screen bytes')
     blob = bytearray(); table = []
     for tid, frames in TEXT_FRAMES.items():
         m, y0, y1, x0, x1 = text_mask(frames)
@@ -89,7 +147,7 @@ def main():
     lines.append('.NIB')
     lines.append('    EQUB ' + ', '.join(str(sum(mk(k) for k in range(4) if n & (8 >> k))) for n in range(16)))
     open('build/assets_host.6502', 'w').write('\n'.join(lines) + '\n')
-    print(f'greets 2 x 10240 bytes, texts {len(blob)} bytes')
+    print(f'texts {len(blob)} bytes')
 
 
 if __name__ == '__main__':

@@ -697,13 +697,17 @@ ENDIF
     lda mode : and #MODE_GRID : beq @+ : lda #1 : sta want
 .@  lda mode : and #MODE_FREE : beq @+ : lda #2 : sta want
 .@  lda mode : lsr a : lsr a : lsr a : and #3 : sta gwant
-    lda #CMD_GREETS : jsr send : lda gwant : jsr send   ; (this frame's: the host loads it at this frame's end)
+    lda #CMD_GREETS : jsr send : lda gwant : jsr send   ; (this frame's: the host takes it up at this frame's end)
     lda want : cmp live : bne switch
-    lda gwant : cmp glive : beq same
+    lda gwant : sta glive : bra same    ; the greets alone: the host XORs them in under the particles (decision 20)
 .switch
     lda live : beq estart
     lda clearing : bne clear
-    lda #2 : sta clearing
+    ldx #2                          ; two frames: each buffer's particles off
+    lda glive : beq csel : lda gwant : bne csel
+    ldx #4                          ; (greets going: four, two a buffer, for the host to XOR them out)
+.csel
+    stx clearing
 .clear
     dec clearing : bne alloffs
     lda gwant : sta glive           ; cleared (both buffers: the host has the greets in each now)

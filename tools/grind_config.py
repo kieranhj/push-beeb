@@ -94,7 +94,7 @@ def build_env(root):
 
 
 # Baron's words for a candidate that clashed with one kept before it, and for a region's ASSERT
-# (every region ends in one: host.6502 end <= &2000, host2_end <= NIBH, ball_end <= &0C00;
+# (every region ends in one: host.6502 end <= &2000, host2_end <= &3000, ball_end <= &0C00;
 # para.6502 ARRAYS_END and end <= &F800; boot.6502's PARA stream above its unpacked image).
 STALE = r'Duplicate symbol|Undefined symbol'
 NO_ROOM = r'Assertion failed'

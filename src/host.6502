@@ -18,6 +18,8 @@ R2D    = &FEE3
 ACCCON = &FE34               ; bit 0 D (display shadow), bit 2 X (CPU sees shadow)
 
 a1 = &70 : a2 = &72
+gs = &74 : gd = &76                 ; the greets' runs and screen (decision 20)
+gidq = &78                          ; bit 7: idle greets work wanted (gidle)
 buf = &7C                    ; the buffer being drawn: 0 main, 1 shadow
 frames = &7D                 ; 2 bytes
 hstall = &80                 ; 3 bytes
@@ -28,7 +30,6 @@ MUSIC_INIT = &2000 : MUSIC_TICK = &2003
 musicon = &A8                       ; (the player's zero page: &A0-&A3)
 fpend = &A9                         ; fields not yet sent to the co-processor
 ploop = &AA                         ; 2: the particle loop this frame (OR/AND, or EOR on greets)
-NIBH = &2F00                        ; a greets map byte's first screen byte, NIB[b >> 4] (made at boot)
 palpend = &89 : palcur = &8A        ; the palette asked for, and shown
 cxl = &8B : cxh = &8C : cyl = &8D : cyh = &8E : cr = &8F   ; a ball (screen px; radius)
 x0l = &90 : x0h = &91 : x1l = &92 : x1h = &93 : yl = &94 : yh = &95
@@ -38,7 +39,7 @@ ASSERT tmp < &A0
 MACRO RD
 {
 .w  bit R1S : bmi ok
-    inc hstall : bne w : inc hstall + 1 : bne w : inc hstall + 2 : bra w
+    jsr rdwait : bra w                  ; (the stall count, and spare time for the greets)
 .ok lda R1D
 }
 ENDMACRO
@@ -98,10 +99,11 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda ACCCON : and #&f7 : sta ACCCON
     pla : sta &f4 : sta &fe30
     lda #1 : sta musicon
-    \ the greets' nibble table: NIBH[b] = NIB[b >> 4] (tools/assets.py)
-    ldx #0
-.@  txa : lsr a : lsr a : lsr a : lsr a : tay : lda NIB, y : sta NIBH, x
-    inx : bne @-
+    ldx #1                              ; the greets: none in either buffer, nothing queued
+.@  stz gt, x : stz gq0, x : stz gq1, x : stz gspl, x : stz gsph, x
+    dex : bpl @-
+    stz gidq
+    lda #&20 : sta &fe6e                ; (User VIA T2: no interrupt; the VSync event restarts it)
     stz gcur : stz gb : stz gb + 1 : stz tcur : stz tb : stz tb + 1 : stz trep : stz trep + 1
     lda vcount : sta lastflip           ; (the fields of the load don't count)
     stz ballr0 : stz ballr0 + 1                 ; no ball in either buffer yet
@@ -221,14 +223,19 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 \ the end of the frame: the greets and text, this buffer's new ball (drawn last, so nothing else
 \ touches it), the flip
 .endframe
-    ldx buf : lda gcur : cmp gb, x : beq @+
-    jsr greets_load
-.@  jsr text_update
+    jsr greets_step
+    jsr text_update
     ldx buf : lda ballr0, x : beq flip
     jsr ball_load : lda #&ff : jsr ball_put
 .flip
-    \ 25 Hz: show it at the second field after the last flip (or the next, if late)
-.@  lda vcount : sec : sbc lastflip : cmp #2 : bcc @-
+    \ 25 Hz: show it at the second field after the last flip (or the next, if late). While a whole
+    \ field is left before it, the greets' idle work (decision 20) may have a slice of the wait
+.fw lda vcount : sec : sbc lastflip : cmp #2 : bcs flipnow
+    cmp #1 : bne fwi                    ; (a whole field to go)
+    lda &fe69 : cmp #GMARGIN : bcc fw   ; the last field: only while GMARGIN x 256 us are left (T2)
+.fwi
+    bit gidq : bpl fw : jsr gidle : bra fw
+.flipnow
     lda ACCCON : eor #5 : sta ACCCON
     lda vcount : sec : sbc lastflip     ; the fields this frame took -> the co-processor (time):
     clc : adc fpend : sta fpend         ; never waiting for R1 (the co-processor drains it only at
@@ -369,6 +376,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .vsync_event
     cmp #4 : bne out
     inc vcount
+    lda #LO(FIELDUS) : sta &fe68 : lda #HI(FIELDUS) : sta &fe69   ; User VIA T2: the field's time left (the flip's idle work)
     lda musicon : beq out
     \ the music's 50 Hz frame: bank 4 and HAZEL in, the player, back
     php : pha : txa : pha : tya : pha
@@ -404,39 +412,114 @@ SECTION Host2, org = &2C00, load = &FFFF2C00, exec = &FFFF2C00, cmos = 1, filena
 .host2
 INCLUDE "../build/assets_host.6502"
 
-\ ---- greets (tools/assets.py: GREETS1 in bank 5, GREETS2 in bank 6, at &8000) ----
-\ A = the greets now (0 none): this buffer (the one the CPU sees at &3000) cleared, or the
-\ greets' nibble map expanded into it. Once per change per buffer (~0.2 s), while the co-
-\ processor's clearing frames have every particle off.
-.greets_load
+\ RD's wait, once round: the stall count (hstall, the measurement), and the greets' idle work
+\ (decision 20). tools/twocpu.mjs counts rdwait .. rdwait_end as waiting.
+.rdwait
+    inc hstall : bne @+ : inc hstall + 1 : bne @+ : inc hstall + 2
+.@  bit gidq : bpl @+ : jsr gidle
+.@  rts
+.rdwait_end
+
+\ ---- greets (decision 20; tools/assets.py: GREETS1 in bank 5, GREETS2 in bank 6, at &8000, as
+\ runs of MODE 1 screen bytes: [address - 1 hi, lo, n], n bytes; 0 ends) ----
+\ Each buffer's greets change a few runs at a time, under the particles: a page is XORed in (or
+\ the old one out, then the new one in) - particles on a greets buffer are drawn and erased by
+\ EOR, so the two commute, in any order. GRUNS runs at each frame's end, and (not in the bench
+\ build) GIDLE at a time while the host waits: for the co-processor's stream (RD) or, with a
+\ whole field to spare, for the flip. Going to none (the credits), the buffer stays in EOR mode
+\ until its page is out (text drawn over it meanwhile loses the pixels they shared, until
+\ text_update's repeats draw them again).
+\ Per buffer X: gt the greets it is heading for (gb, the EOR switch, follows it); gq0 / gq1 the
+\ pages still to XOR (old first; 0 none); gsp the place in the current one.
+IF BENCH
+GRUNS = 64                              ; the bench: a fixed amount a frame (the grind's gate replays it)
+ELSE
+GRUNS = 16                              ; the rest from the host's waits
+ENDIF
+GIDLE = 2
+FIELDUS = 19968                         ; a field in us: User VIA T2's start at each VSync (vsync_event)
+GMARGIN = 6                             ; (1.5 ms: two runs' work is under 0.7 ms)
+.greets_step
 {
-    ldx buf : sta gb, x
-    cmp #0 : bne load
-    lda #&30 : sta a1 + 1 : stz a1 : ldy #0 : lda #0
-.c  sta (a1), y : iny : bne c
-    inc a1 + 1 : ldx a1 + 1 : cpx #&80 : bne c
+    ldx buf
+    lda gcur : cmp gt, x : beq run
+    lda gq0, x : ora gq1, x : beq fresh ; (a change before the last finished: finish it first)
+.finish
+    stz gcnt : jsr gwork                ; (0: 256 runs a call, until the queue is empty)
+    lda gq0, x : ora gq1, x : bne finish
+.fresh
+    lda gt, x : sta gq0, x              ; the old page out (0: none), then the new one in (0: none)
+    lda gcur : sta gq1, x : sta gt, x
+    beq @+ : sta gb, x                  ; (to a page: EOR now; to none: EOR until the old one is out)
+.@  stz gspl, x : stz gsph, x
+.run
+    lda gq0, x : ora gq1, x : beq settled
+    lda #GRUNS : sta gcnt
+    jsr gwork
+    lda gq0, x : ora gq1, x : bne next
+.settled
+    lda gt, x : sta gb, x               ; (none left to XOR: the buffer holds its page, or none)
+.next
+IF BENCH = 0                            ; (the bench build has no idle work)
+    \ the next frame's buffer: idle work on, if it has a page to XOR
+    lda buf : eor #1 : tax
+    lda gq0, x : ora gq1, x : beq @+ : lda #&80
+.@  sta gidq
+ENDIF
     rts
-.load
-    clc : adc #4 : tax                  ; bank 5 or 6
+}
+
+\ From a wait (gidq bit 7 set: the buffer being drawn has a page to XOR): GIDLE runs of it.
+\ Keeps A, X, Y and the particle loop's pointers (gwork has its own and puts the bank back).
+.gidle
+{
+IF BENCH = 0
+    phx : phy
+    ldx buf
+    lda #GIDLE : sta gcnt
+    jsr gwork
+    lda gq0, x : ora gq1, x : bne @+ : stz gidq   ; (done)
+.@  ply : plx
+ENDIF
+    rts
+}
+
+\ X = the buffer: gcnt runs (0: 256) of its queued pages XORed in from where it stopped, or until
+\ the queue is empty; the place kept. Keeps X.
+.gwork
+{
     lda &f4 : pha
-    stx &f4 : stx &fe30
-    lda #&80 : sta sa + 2 : lda #&30 : sta da + 2 : sta db + 2
-    ldx #0 : ldy #0                     ; (ldx #0 only keeps the bytes after where they were)
-.a
-.sa lda &8000 : tax                     ; the low byte steps with inc sa + 1, 0 again at the end
-    lda NIBH, x
-.da sta &3000, y : iny
-    txa : and #15 : tax : lda NIB, x
-.db sta &3000, y
-    inc sa + 1
-    iny : bne a
-    inc da + 2 : inc db + 2
-    lda sa + 1 : bne a
-    inc sa + 2
-    lda sa + 2 : cmp #&a8 : bne a
+.stream
+    ldy gq0, x : bne @+ : ldy gq1, x : bne @+ : jmp out
+.@  tya : clc : adc #4 : sta &f4 : sta &fe30   ; greets 1: bank 5, 2: bank 6
+    lda gspl, x : sta gs : lda gsph, x : ora #&80 : sta gs + 1     ; the page's runs at &8000
+.run
+    lda (gs) : bne @+ : jmp eos         ; (0: the end)
+.@  sta xe + 2 : sta xw + 2             ; the run's screen address - 1
+    ldy #1 : lda (gs), y : sta xe + 1 : sta xw + 1
+    iny : lda (gs), y : sta gn : tay    ; n: Y = n .. 1
+    clc : lda gs : adc #2 : sta xs + 1 : lda gs + 1 : adc #0 : sta xs + 2   ; its bytes at gs + 3
+.xl
+.xs lda &ffff, y
+.xe eor &ffff, y
+.xw sta &ffff, y
+    dey : bne xl
+    lda gn : clc : adc #3 : adc gs : sta gs : bcc @+ : inc gs + 1   ; (n + 3 <= 35: one carry)
+.@  dec gcnt : bne run
+    lda gs : sta gspl, x : lda gs + 1 : and #&7f : sta gsph, x       ; the place kept
+    bra out
+.eos
+    stz gspl, x : stz gsph, x
+    lda gq0, x : beq last
+    stz gq0, x : jmp stream             ; the old page is out: the new one next
+.last
+    stz gq1, x
+.out
     pla : sta &f4 : sta &fe30
     rts
 }
+.gn SKIP 1 : .gcnt SKIP 1
+.gt SKIP 2 : .gq0 SKIP 2 : .gq1 SKIP 2 : .gspl SKIP 2 : .gsph SKIP 2
 
 \ ---- text: Push's credits (tools/assets.py: TEXTS in bank 5 at &A800, ORed in colour 3) ----
 \ This buffer's text brought up to date: moved or changed, the old block is cleared and the new
@@ -515,14 +598,14 @@ TREP = 4
     rts
 }
 
-.gcur SKIP 1 : .gb SKIP 2                   ; the greets asked for; in each buffer
+.gcur SKIP 1 : .gb SKIP 2                   ; the greets asked for (bit 7: a clearing frame); in each buffer
 .tcur SKIP 1 : .tncur SKIP 1                ; the text asked for, its -y
 .tb SKIP 2 : .tnb SKIP 2 : .trep SKIP 2     ; in each buffer: the text, its -y, the next row to redo
 .tid SKIP 1 : .tny SKIP 1 : .tr0 SKIP 1 : .tnr SKIP 1 : .tmode SKIP 1
 .tw SKIP 1 : .tcol SKIP 1 : .ty SKIP 2
 .host2_end
 ENDSECTION
-ASSERT host2_end <= NIBH
+ASSERT host2_end <= &3000              ; the screen
 
 \ ---- the ball, solid (docs/audit-speed-2026-11-25.md, lever A): a filled circle of colour 3,
 \ drawn (bmode &FF: OR, so it sits on top of the particles) or cleared to 0 (bmode 0). Per row:
