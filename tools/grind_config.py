@@ -51,9 +51,10 @@ PROTECT = (
     # counts go to the co-processor as the time lock's input. Timed from vsync
     dict(file='src/host.6502', frm='flip', to='lda vcount : sta lastflip',
          why='the 25 Hz lock: timed from vsync; its field count is the time lock\'s input'),
-    # the VSync event: in the MOS's interrupt, the music's 50 Hz tick (paging bank 4 and HAZEL)
-    dict(file='src/host.6502', frm='vsync_event', to='.out',
-         why='the VSync event: the music\'s tick in the interrupt, paging bank 4 and HAZEL'),
+    # the interrupt (ours since 2026-11-26): VSync's field count, T2's restart and the music's 50 Hz
+    # tick (paging bank 4 and HAZEL); the bass's half of it is in src/music.asm
+    dict(file='src/host.6502', frm='irq', to='rti',
+         why='the interrupt: the field count and T2 restart at VSync, the music tick paging bank 4 and HAZEL'),
 )
 # The Tube polling loops (RD, send, EMITA, EMITX: `bit` of a status register and its branch, and
 # the stall counters the measurement tools read) are not protected: tools/twocpu.mjs counts them

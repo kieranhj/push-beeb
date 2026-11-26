@@ -16,9 +16,10 @@ CPU = os.environ.get('GRIND_CPU', 'para')
 # The interrupt's entry. The analysis treats it as able to run between any two instructions: every
 # byte it reads is live everywhere, every byte it writes is never a known constant.
 # The co-processor runs with interrupts off (para.6502: sei at the host's hello). The host's own
-# interrupt code is the VSync event (host.6502 vsync_event, entered through EVNTV from the MOS's
-# handler), which calls the music player outside this listing (src/music.asm at &2000).
-ISR_ROOTS = ('vsync_event',) if CPU == 'host' else ()
+# interrupt code is irq (host.6502, on IRQ1V since 2026-11-26: the bass in src/music.asm takes
+# IRQ1V first and chains to it; VSync falls into vsync_event), which calls the music player
+# outside this listing (src/music.asm at &2000).
+ISR_ROOTS = ('irq',) if CPU == 'host' else ()
 
 # Pointers the interrupt reads only its own data through (a sound or music
 # player's stream pointer). Empty: the analysis then assumes they read nothing
