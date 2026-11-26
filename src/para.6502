@@ -422,14 +422,14 @@ MACRO FPASS base, n, lim
     \ v at a quarter of the rate (docs/audit-speed-2026-11-25.md D): on its frame ((i + frame)
     \ and 3 = 0) 4 frames' worth, v += 8F, v -= 2 (v >> 7); SPAWNAT's offset keeps the force's timing
     txa : adc frame : and #3 : bne moved   ; (C clear: cpx lim, bcc)
-    clc : lda VXL + base, x : adc fx8 : sta vxl : tay : lda VXH + base, x : adc fx8 + 1 : sta vxh
-    lda SHR7, y : ldy vxh : ora SHL1, y : asl a : sta tmp
-    lda ASR7, y : rol a : sta tmp2
-    sec : lda vxl : sbc tmp : sta VXL + base, x : lda vxh : sbc tmp2 : sta VXH + base, x
-    clc : lda VYL + base, x : adc fy8 : sta vyl : tay : lda VYH + base, x : adc fy8 + 1 : sta vyh
-    lda SHR7, y : ldy vyh : ora SHL1, y : asl a : sta tmp
-    lda ASR7, y : rol a : sta tmp2
-    sec : lda vyl : sbc tmp : sta VYL + base, x : lda vyh : sbc tmp2 : sta VYH + base, x
+    clc : lda VXL + base, x : adc fx8 : sta vxl : lda VXH + base, x : adc fx8 + 1 : tay   ; Y = vxh
+    lda ASR6, y : sta tmp2          ; (v >> 7) << 1, hi: ASR7 << 1 | bit 6 = ASR6
+    lda vxl : asl a : tya : rol a : asl a   ; lo: hi << 2 | lo7 << 1
+    eor #&ff : sec : adc vxl : sta VXL + base, x : tya : sbc tmp2 : sta VXH + base, x   ; v - that (vxl + ~t + 1)
+    clc : lda VYL + base, x : adc fy8 : sta vyl : lda VYH + base, x : adc fy8 + 1 : tay
+    lda ASR6, y : sta tmp2
+    lda vyl : asl a : tya : rol a : asl a
+    eor #&ff : sec : adc vyl : sta VYL + base, x : tya : sbc tmp2 : sta VYH + base, x
 .moved
     \ o += v >> 5 (2 ticks of v / 64: v is 1/4096 px, o 1/64)
     ldy VXL + base, x : lda SHR5, y : ldy VXH + base, x : ora SHL3, y : clc : adc OXL + base, x : sta OXL + base, x
@@ -472,26 +472,30 @@ MACRO FPASS base, n, lim
     \ destroyed past an edge it moves towards (Push: +-160, +-128 px): only when off-screen in
     \ that axis (|x| >= 160, |y| >= 128 px), and then if p and v have the same sign. x first, as
     \ the pixel's: X = p + CX (LO(CX) = 0: pxl is X's low byte), col = hi
-    lda pxh : clc : adc #HI(CX) : cmp #80 : bcs fbo_xout   ; off the left (negative) or right
+    lda pxh : clc : adc #HI(CX) : cmp #79 : bcs fbo_e_1bd  ; column 79 or off the left/right
+.fbo_c_1bd
     adc #&30 : sta colb             ; (C clear)
-    cmp #&30 + 79 : bne bx
-    lda pxl : cmp #&c0 : bcs fbo_xoff  ; x = 319: the second pixel off-screen
-.bx lda pyh : clc : adc #HI(CY) : cmp #64 : bcc colour
+.bx lda pyh : clc : adc #HI(CY) : cmp #64 : bcs fby_1bd
+.colour
+    lda dxh : ora dyh : bne @+
+    ldy rofs : lda LEVEL, y : sta lvl : jmp pxl0     ; (at rest)
+.fby_1bd
     lda VYH + base, x : eor pyh : bmi colour
 .dead
     stz ALIVE + base, x
     jmp off
-.fbo_xout
-    lda VXH + base, x : eor pxh : bpl dead
+.fbo_e_1bd
+    bne fbo_xout                    ; (Z: column 79)
+    ldy pxl : cpy #&c0 : bcc fbo_c_1bd  ; x = 319: the second pixel off-screen (A = 79, C clear)
 .fbo_xoff
     \ not drawn: still destroyed past a y edge it moves towards
     lda pyh : clc : adc #HI(CY) : cmp #64 : bcc fbo_gone
     lda VYH + base, x : eor pyh : bpl dead
 .fbo_gone
     jmp off
-.colour
-    lda dxh : ora dyh : bne @+
-    ldy rofs : lda LEVEL, y : sta lvl : jmp pxl0     ; (at rest)
+.fbo_xout
+    lda VXH + base, x : eor pxh : bpl dead
+    bra fbo_xoff
 .@  lda dxh : bpl @+ : eor #&ff
 .@  cmp #8 : bcc @+ : lda #7
 .@  asl a : asl a : asl a : sta lvl
