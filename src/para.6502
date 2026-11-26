@@ -397,7 +397,7 @@ MACRO PASS base, n, lim
     lda (bpp), y : ora #&80 : EMITA
 .drawnew
     lda OUTH + base, x : sta (bhp), y
-    cmp #&ff : beq next             ; OUTH = &ff: off
+    inc a : beq next                ; OUTH = &ff: off (A is reloaded below; C is not read before .next's cpx)
 .@
     lda OUTL + base, x : sta (blp), y
     lda OUTP + base, x : sta (bpp), y
@@ -924,8 +924,11 @@ ENDIF
 \ the next byte of the track stream
 .tbyte
     lda (tp)
-    inc tp : bne @+ : inc tp + 1
-.@  rts
+    inc tp : beq tb_wrap_t1
+    rts
+.tb_wrap_t1
+    inc tp + 1
+    rts
 
 \ a signed byte delta in 1/16 px -> s10.6: A (lo), X (hi) = A * 4 sign-extended
 .delta4
