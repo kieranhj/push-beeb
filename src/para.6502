@@ -148,9 +148,9 @@ MACRO SNAPAXIS lo, hi
 {
     lda hi : beq pos
     cmp #&ff : bne keep
-    lda lo : cmp #&80 : bcc keep : bcs zero
+    bit lo : bpl keep : bra zero
 .pos
-    lda lo : cmp #&80 : bcs keep
+    bit lo : bmi keep
 .zero
     stz lo : stz hi
 .keep
@@ -542,10 +542,13 @@ MACRO FPASS base, n, lim
     lda OUTH + base, x : cmp (bhp), y : bne changed
     cmp #&ff : bne @+ : jmp next    ; OUTH = &ff: off
 .@  lda OUTL + base, x : cmp (blp), y : bne changed
-    lda OUTP + base, x : cmp (bpp), y : bne changed
+    lda OUTP + base, x : cmp (bpp), y : bne changedp_938
     jmp next
+.changedp_938
+    lda OUTH + base, x : bra emit_938  ; (only the pattern differs: old hi = OUTH, not &ff)
 .changed
     lda (bhp), y : cmp #&ff : beq drawnew
+.emit_938
     EMITA
     lda (blp), y : EMITA
     lda (bpp), y : ora #&80 : EMITA
@@ -1072,10 +1075,7 @@ ENDIF
     tay
     lda ax : SETA
     MULY
-    bit sx : bmi xneg               ; e > 0 (collider to the right): d -= off
-    sta phi
-    sec : lda dxl : sbc plo : sta dxl : lda dxh : sbc phi : sta dxh : bra ydo
-.xneg
+    bit sx : bpl xpos_c61           ; e > 0 (collider to the right): d -= off (out of line)
     tay
     clc : lda dxl : adc plo : sta dxl : tya : adc dxh : sta dxh
 .ydo
@@ -1087,6 +1087,19 @@ ENDIF
 .out
     rts
 .yneg
+    tay
+    clc : lda dyl : adc plo : sta dyl : tya : adc dyh : sta dyh
+    rts
+.xpos_c61                           ; d -= off, then its own copy of the y half (no bra ydo, no page crossing)
+    sta phi
+    sec : lda dxl : sbc plo : sta dxl : lda dxh : sbc phi : sta dxh
+    lda ay : SETA
+    ldy bc : MULY
+    bit sy : bmi yneg_c61
+    sta phi
+    sec : lda dyl : sbc plo : sta dyl : lda dyh : sbc phi : sta dyh
+    rts
+.yneg_c61
     tay
     clc : lda dyl : adc plo : sta dyl : tya : adc dyh : sta dyh
     rts
