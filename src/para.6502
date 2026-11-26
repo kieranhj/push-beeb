@@ -1043,13 +1043,13 @@ ENDIF
 \ the push: e = collider - p (16-bit), |e| -> px (< 64); d -= sign(e) |e|px c8 (s10.6)
 .push
 {
-    lda exh : sta sx : bpl @+
-    sec : lda #0 : sbc exl : sta exl : lda #0 : sbc exh : sta exh
-.@  ldy exh : lda SHL2, y : ldy exl : ora SHR6, y : cmp #64 : bcc @+ : rts
+    ldy exl : lda exh : sta sx : bpl pxj_g2          ; Y = lo, A = hi of |e|
+    sec : lda #0 : sbc exl : tay : lda #0 : sbc exh   ; (|e| in A.Y: exl, exh not read again)
+.pxj_g2 asl a : asl a : ora SHR6, y : cmp #64 : bcc @+ : rts   ; (hi << 2: SHL2's value)
 .@  sta ax
-    lda eyh : sta sy : bpl @+
-    sec : lda #0 : sbc eyl : sta eyl : lda #0 : sbc eyh   ; (|e| hi in A: eyh is not read again)
-.@  tay : lda SHL2, y : ldy eyl : ora SHR6, y : cmp #64 : bcc @+
+    ldy eyl : lda eyh : sta sy : bpl pyj_g2
+    sec : lda #0 : sbc eyl : tay : lda #0 : sbc eyh   ; (|e| in A.Y: eyl, eyh not read again)
+.pyj_g2 asl a : asl a : ora SHR6, y : cmp #64 : bcc @+
 .pyfar
     rts                             ; (also c8 = 0's exit: beq out would cross a page)
 .@  sta ay
