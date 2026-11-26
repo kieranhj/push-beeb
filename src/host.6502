@@ -165,8 +165,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     and #&7f : tax
     lda (a1) : and EM, x : sta (a1)
     lda (a2) : and EM, x : sta (a2)
-    lda EMB, x : cmp #&ff : beq @+
-    ldy #8 : and (a1), y : sta (a1), y
+    lda PB1, x : beq @+             ; (PB1 = 0 exactly where EMB = &FF: no straddle byte)
+    ldy #8 : lda EMB, x : and (a1), y : sta (a1), y
     lda EMB, x : and (a2), y : sta (a2), y
 .@  jmp particle
 .ecommand_a5a
@@ -205,14 +205,14 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 \ ---- commands: &00 end of frame, &01 id palette, &02 xl xh yl yh r the ball, &03 g greets,
 \ &04 id ny text (ny = -y), &05 n shape ----
 .command
-    cmp #1 : bne @+ : jmp palcmd
-.@  cmp #2 : bne @+ : jmp ballcmd
-.@
-    cmp #3 : bne @+
+    asl a : tax : jmp (cmd_tab_f7b, x)  ; (the co-processor sends commands 0 .. 5 only; X is dead at every command)
+.cmd_tab_f7b
+    EQUW endframe, palcmd, ballcmd, cmd_greets_f7b, cmd_text_f7b, cmd_shape_f7b
+.cmd_greets_f7b
     RD : sta gcur : jmp (ploop)
-.@  cmp #4 : bne @+
+.cmd_text_f7b
     RD : sta tcur : RD : sta tncur : jmp (ploop)
-.@  cmp #5 : bne endframe
+.cmd_shape_f7b
     \ &05 n: shape n (bank 7, 1536 bytes at &8000 + n * &600) to the co-processor over R2
     RD : sta tmp : asl a : adc tmp : asl a : adc #&80 : sta shsrc + 2   ; (n < 10: no carries)
     lda &f4 : pha
@@ -543,21 +543,20 @@ ENDIF
 {
     lda &f4 : pha
 .stream
-    ldy gq0, x : bne @+ : ldy gq1, x : bne @+ : jmp out
+    ldy gq0, x : bne @+ : ldy gq1, x : beq out
 .@  tya : clc : adc #4 : sta &f4 : sta &fe30   ; greets 1: bank 5, 2: bank 6
     lda gspl, x : sta gs : lda gsph, x : ora #&80 : sta gs + 1     ; the page's runs at &8000
 .run
-    lda (gs) : bne @+ : jmp eos         ; (0: the end)
-.@  sta xe + 2 : sta xw + 2             ; the run's screen address - 1
+    lda (gs) : beq eos                  ; (0: the end)
+    sta xe + 2 : sta xw + 2             ; the run's screen address - 1
     ldy #1 : lda (gs), y : sta xe + 1 : sta xw + 1
-    iny : lda (gs), y : sta gn : tay    ; n: Y = n .. 1
-    clc : lda gs : adc #2 : sta xs + 1 : lda gs + 1 : adc #0 : sta xs + 2   ; its bytes at gs + 3
-.xl
-.xs lda &ffff, y
+    iny : lda (gs), y : sta xn + 1 : tay    ; n: Y = n .. 1
+    lda gs : adc #2 : sta gs : bcc xl : inc gs + 1   ; gs + 2: its bytes from gs + 3 (C = 0 here on every path)
+.xl lda (gs), y                         ; (the loop within one page: bne xl not crossing)
 .xe eor &ffff, y
 .xw sta &ffff, y
     dey : bne xl
-    lda gn : clc : adc #3 : adc gs : sta gs : bcc @+ : inc gs + 1   ; (n + 3 <= 35: one carry)
+.xn lda #0 : sec : adc gs : sta gs : bcc @+ : inc gs + 1 : clc   ; + n + 1 (n + 1 <= 33: one carry; C = 0 for .run)
 .@  dec gcnt : bne run
     lda gs : sta gspl, x : lda gs + 1 : and #&7f : sta gsph, x       ; the place kept
     bra out
@@ -722,24 +721,23 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     rts
 .disc
 {
-    lda #LO(row) : sta nj + 1 : lda #HI(row) : sta nj + 2
-    ldx buf
-    bit bmode : bmi drawing
+    cmp #0 : bmi drawing            ; (from ball_put only: A = bmode, X = buf, Y = 0)
     lda BVAL, x : beq compute       ; a clear: by the spans it was drawn with, if any
     jmp replay
 .drawing
-    lda #1 : sta BVAL, x : stz BCNT, x
+    sta BVAL, x : stz BCNT, x       ; (A = bmode = &FF: any non-zero marks the spans)
     txa : lsr a : ror a : lsr a : sta bsi   ; buffer x 64
 .compute
+    lda #LO(row) : sta nj + 1 : lda #HI(row) : sta nj + 2
     lda cr : cmp #32 : bcc @+ : lda #31 : sta cr
 .@
     \ the columns: cb = cx >> 2 (signed; cx -64 .. 383, else no part of it shows)
-    lda cxh : beq cxok : cmp #1 : beq cxok
-    cmp #&ff : bne dout : lda cxl : cmp #&c0 : bcc dout
-.cxok
+    ldx cxh : beq cxok : cpx #1 : beq cxok
+    cpx #&ff : bne dout : lda cxl : cmp #&c0 : bcc dout
+.cxok                               ; X = cxh: 0, 1 or &FF
     lda cxl : and #3 : ora #32 : sta dsv0 + 1 : asl a : inc a : sta dsv1 + 1   ; p + 32, 2(p + 32) + 1
-    lda cxl : sta tmp : lda cxh : cmp #&80 : ror a : ror tmp : cmp #&80 : ror a : ror tmp
-    lda tmp : sec : sbc #8 : sta dsc0 + 1 : sta dsc1 + 1   ; cb - 8
+    lda cxl : cpx #1 : ror a : cpx #&ff : ror a     ; cx >> 2: in bit 8 (cxh <> 0), then bit 9 (cxh = &FF)
+    sec : sbc #8 : sta dsc0 + 1 : sta dsc1 + 1   ; cb - 8
     \ the rows: y = max(cy - r, 0) .. min(cy + r, 255)
     sec : lda cyl : sbc cr : sta yl : lda cyh : sbc #0 : sta yh
     clc : lda cyl : adc cr : sta x1l : lda cyh : adc #0 : sta x1h   ; (x1: the bottom row)
