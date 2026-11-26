@@ -117,12 +117,14 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     ldx buf : lda gb, x : beq @+
     lda #LO(eparticle) : sta ploop : lda #HI(eparticle) : sta ploop + 1
     jmp eparticle
+.pcmd_acd
+    jmp command                     ; (particle's commands: a trampoline in its bcc's reach)
 .@  lda #LO(particle) : sta ploop : lda #HI(particle) : sta ploop + 1
     \ ---- the stream: draw, or erase (pattern bit 7) with the particle's own pixel mask ----
 .particle
     RD
-    cmp #&30 : bcs @+ : jmp command ; below &30: a command (no screen address is)
-.@  bmi wrap                        ; the address, hi (bit 7: line 2 is the next character row)
+    cmp #&30 : bcc pcmd_acd         ; below &30: a command (no screen address is)
+    bmi wrap                        ; the address, hi (bit 7: line 2 is the next character row)
     sta a1 + 1
     RD : sta a1                     ; then lo (the co-processor makes it: lever H undone)
 .prd_acd
@@ -256,32 +258,36 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     jmp (ploop)
 \ the ball: erase this buffer's old one first (EOR: exact, whatever was drawn since), keep the new
 .ballcmd
-    ldx buf : lda ballr0, x : beq @+
-    jsr ball_load : lda #0 : jsr ball_put
-.@  ldx buf
+    ldx buf : lda ballr0, x : beq bc_rd
+    sta cr : lda ballxl0, x : sta cxl : lda ballxh0, x : sta cxh    ; ball_load and ball_put inline
+    lda ballyl0, x : sta cyl : lda ballyh0, x : sta cyh
+    ldy gb, x : bne bc_eor
+    stz bmode : jsr disc                ; the erase, solid
+.bc_new ldx buf
+.bc_rd
     RD : sta ballxl0, x : RD : sta ballxh0, x
     RD : sta ballyl0, x : RD : sta ballyh0, x
     RD : sta ballr0, x
     jmp (ploop)
+.bc_eor stz BVAL, x : jsr ball_eor : bra bc_new     ; the erase by EOR (as ball_put's)
 
-\ the ball into this buffer: A = &FF draw, 0 erase. Solid (on top of the particles), or by EOR
+\ the ball into this buffer: A = &FF draw, 0 erase, X = buf. Solid (on top of the particles), or by EOR
 \ where the buffer holds greets (an erase then restores the letters exactly: decision 8)
 .ball_put
-    ldx buf : ldy gb, x : bne @+
+    ldy gb, x : bne bp_eor
     sta bmode : jmp disc
-.@  stz BVAL, x                         ; (drawn by EOR: no spans to clear by)
+.bp_eor stz BVAL, x                     ; (drawn by EOR: no spans to clear by)
     jmp ball_eor
-.ball_load                          ; X = buffer
-    lda ballxl0, x : sta cxl : lda ballxh0, x : sta cxh
+.ball_load                          ; X = buffer, A = ballr0, x
+    sta cr : lda ballxl0, x : sta cxl : lda ballxh0, x : sta cxh
     lda ballyl0, x : sta cyl : lda ballyh0, x : sta cyh
-    lda ballr0, x : sta cr
     rts
 
 .cls
 {
     lda #&30 : sta a1 + 1 : lda #0 : sta a1 : tay
 .c  sta (a1), y : iny : bne c
-    inc a1 + 1 : ldx a1 + 1 : cpx #&80 : bne c
+    inc a1 + 1 : bpl c                  ; to &7FFF
     rts
 }
 
@@ -621,34 +627,58 @@ TNY = 110
     lda &f4 : pha
     lda #5 : sta &f4 : sta &fe30
     ldy tid
-    lda TEXT_W, y : sta tw : lda TEXT_COL, y : sta tcol
+    ldx TEXT_COL, y                     ; a row's last byte: column TEXT_COL + W - 1 (8 (W - 1) on)
+    lda TEXT_W, y : sta tw : dec a : sta tbk_n + 1
+    asl a : asl a : asl a : sta tbk_elo + 1         ; (C: bit 8)
+    lda COLHI, x : adc #0 : sta tbk_ehi + 1
+    clc : lda COLLO, x : adc tbk_elo + 1 : sta tbk_elo + 1 : bcc tbk_h : inc tbk_ehi + 1
+.tbk_h
     \ the source: TEXT_OFS[tid] + tr0 * W
     tya : asl a : tax
-    lda TEXT_OFS, x : sta a2 : lda TEXT_OFS + 1, x : sta a2 + 1
+    lda TEXT_OFS + 1, x : sta a2 + 1 : lda TEXT_OFS, x
     ldx tr0 : beq srcok
-.m  clc : lda a2 : adc tw : sta a2 : bcc @+ : inc a2 + 1
+.m  clc : adc tw : bcc @+ : inc a2 + 1
 .@  dex : bne m
 .srcok
-    \ the first row's y: 128 + tny + TOP (signed) + tr0 (16-bit)
-    lda TEXT_TOP, y : sta ty : lda #0 : bit ty : bpl @+ : lda #&ff
-.@  sta ty + 1
-    clc : lda ty : adc #128 : sta ty : lda ty + 1 : adc #0 : sta ty + 1
-    clc : lda ty : adc tny : sta ty : bcc @+ : inc ty + 1
-.@  clc : lda ty : adc tr0 : sta ty : bcc @+ : inc ty + 1
-.@  \ the rows: tnr of them, at most to the text's height
+    sta a2
+    \ the first row's y: 128 + TOP (signed) + tny + tr0 (16-bit: X = 0, the high byte)
+    lda TEXT_TOP, y : eor #&80
+    clc : adc tny : bcc tbk_y1 : inx
+.tbk_y1
+    clc : adc tr0 : bcc tbk_y2 : inx
+.tbk_y2
+    sta ty : stx ty + 1
+    \ the rows: tnr of them, at most to the text's height
     sec : lda TEXT_H, y : sbc tr0 : cmp tnr : bcs @+ : sta tnr
 .@  lda tnr : beq done
+    \ drawn (lda (a2), y ... sta) or cleared (lda #, ... stz): the opcodes
+    lda tmode : bne tbk_hd
+    lda #&a9 : ldx #&9e : bra tbk_hs
+.tbk_w
+    dec tbk_o + 2 : dec tbk_s + 2 : sec : bra tbk_y
+.tbk_hd
+    lda #&b1 : ldx #&9d
+.tbk_hs
+    sta tbk_l : stx tbk_s
 .row
     lda ty + 1 : bne done               ; below the screen (the rest are too)
-    ldy ty : ldx tcol
-    clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
-    ldy #0 : ldx tw
-    lda tmode : beq clear
-.draw
-    lda (a2), y : ora (a1) : sta (a1)
-    iny
-    clc : lda a1 : adc #8 : sta a1 : bcc @+ : inc a1 + 1
-.@  dex : bne draw
+    ldy ty                              ; from the right: X the screen address's low byte, Y W - 1 .. 0
+    clc : lda ROWLO, y
+.tbk_elo
+    adc #0 : tax : lda ROWHI, y
+.tbk_ehi
+    adc #0 : sta tbk_o + 2 : sta tbk_s + 2
+.tbk_n
+    ldy #0 : sec
+.tbk_l
+    lda (a2), y
+.tbk_o
+    ora &ff00, x
+.tbk_s
+    sta &ff00, x
+    txa : sbc #8 : tax : bcc tbk_w
+.tbk_y
+    dey : bpl tbk_l
     bra next
 .clear
     lda #0 : sta (a1)
@@ -721,35 +751,38 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
 .@  lda x1l : sec : sbc yl : bcs rowsok
 .dout2
     rts
+\ the row's rare exits, out of line so the common path falls through every branch
+.bwclipl                                             ; (clipped at the left)
+    lda #&ff : sta blm : lda #0 : bra bwc0
+.bwclipr                                             ; (clipped at the right)
+    lda #&ff : sta brm : lda #79 : bra bwnb
+.bwnext
+    jmp next
 .rowsok
     inc a : sta brows
-    lda yl : sta by : sec : sbc cyl : sta bdy   ; dy of the first row (-r .. r)
+    lda yl : sta by : sbc cyl : sta bdy   ; dy of the first row (-r .. r) (C = 1: bcs rowsok)
     lda cr : lsr a : lsr a : lsr a : clc : adc #HI(CIRC) : sta circp + 2
     lda cr : asl a : asl a : asl a : asl a : asl a : sta x0l      ; (r * 32) mod 256
 .row
     lda bdy : bpl @+ : eor #&ff : inc a
 .@  ora x0l : tay
-.circp
-    lda CIRC, y : eor #&ff : sec
-    \ the left edge: v0 = p - hw + 32 (~hw + p + 32 + 1)
-.dsv0 adc #32 : tax
+    \ the left edge: v0 = p + 32 - hw
+.dsv0 lda #32 : sec
+.circp sbc CIRC, y
+    tax
     and #3 : tay : lda LMASK, y : sta blm
     txa : lsr a : lsr a : clc
-.dsc0 adc #0 : bpl @+   ; c0
-    lda #&ff : sta blm : lda #0                      ; (clipped at the left)
-.@  cmp #80 : bcc @+ : jmp next                     ; all right of the screen
-.@
+.dsc0 adc #0 : bmi bwclipl   ; c0
+.bwc0 cmp #80 : bcs bwnext                       ; all right of the screen
     sta bc0
     \ the right edge: v1 = p + hw + 32 = 2(p + 32) - v0 (~v0 + 2(p + 32) + 1, C = 0)
     txa : eor #&ff
 .dsv1 adc #65 : tax
     and #3 : tay : lda RMASK, y : sta brm
     txa : lsr a : lsr a : clc
-.dsc1 adc #0 : bpl @+ : jmp next  ; c1 (all left of the screen)
-.@
-    cmp #80 : bcc @+
-    lda #&ff : sta brm : lda #79                     ; (clipped at the right)
-.@  sec : sbc bc0 : sta bnb
+.dsc1 adc #0 : bmi bwnext  ; c1 (all left of the screen)
+    cmp #80 : bcs bwclipr
+.bwnb sec : sbc bc0 : sta bnb
     \ the address: ROW[y] + COL[c0]
     ldy by : ldx bc0
     clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
