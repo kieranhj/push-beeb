@@ -344,25 +344,28 @@ MACRO PASS base, n, lim
     cmp #255 : bne @+ : jmp off     ; the second line is off-screen
 .@  sta yb
     ldy pxl : lda SHR6, y : ora lvl : sta xf
-    \ unchanged pixel and colour: nothing to send (OUTH = &ff: off, never a column)
-    lda colb : cmp OUTH + base, x : bne addr
-    lda yb : cmp OUTL + base, x : bne addr
+    \ unchanged pixel and colour: nothing to send (LCOL = &ff while off: never a column)
+    lda colb : cmp LCOL + base, x : bne addr
+    lda yb : cmp LY + base, x : bne addr
     lda xf : cmp OUTP + base, x : beq delta
 .addr
     lda #1 : sta DIRTY + base, x    ; both buffers need it: this one is handled just below, 1 left
-    \ the stream is column + &30, row, pattern: the host makes the screen address (lever H)
-    lda colb : sta OUTH + base, x : lda yb : sta OUTL + base, x
+    lda colb : sta LCOL + base, x : lda yb : sta LY + base, x
     lda xf : sta OUTP + base, x
-    \ .delta inlined: DIRTY was 2 (now 1, its dec done); OUTH = colb is never &ff (column + &30)
+    \ the stream is the screen address (hi, PROWH's bit 7: line 2 is the next character row; lo)
+    \ and the pattern: the co-processor makes the address (lever H undone, 2026-11-26)
+    ldy yb : clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
+    ldy yb : lda PROWH, y : ldy colb : adc PCOLH, y : sta OUTH + base, x
+    \ .delta inlined: DIRTY was 2 (now 1, its dec done); OUTH is never &ff (y 255 is off)
     txa : tay
-    lda colb : cmp (bhp), y : bne changed
-    lda yb : cmp (blp), y : bne changed
+    lda OUTH + base, x : cmp (bhp), y : bne changed
+    lda OUTL + base, x : cmp (blp), y : bne changed
     lda xf : cmp (bpp), y : bne changed
     jmp next
 .off
     lda OUTH + base, x : cmp #&ff : beq delta   ; already off: OUTH is &ff, nothing to store
     lda #2 : sta DIRTY + base, x
-    lda #&ff : sta OUTH + base, x
+    lda #&ff : sta OUTH + base, x : sta LCOL + base, x
 .@                                  ; (from the beq: OUTH is &ff already)
 .delta
     lda DIRTY + base, x : bne @+ : jmp next    ; both buffers have it
@@ -385,7 +388,7 @@ MACRO PASS base, n, lim
     lda (bpp), y : ora #&80 : EMITA
 .drawnew
     lda OUTH + base, x : sta (bhp), y
-    bmi next                        ; OUTH = &ff (off) is the only value with bit 7 (columns &30-&7F)
+    cmp #&ff : beq next             ; OUTH = &ff: off
 .@
     lda OUTL + base, x : sta (blp), y
     lda OUTP + base, x : sta (bpp), y
@@ -497,29 +500,31 @@ MACRO FPASS base, n, lim
 .@  tay : lda SHL2, y : ldy pyl : ora SHR6, y
     cmp #255 : bne @+ : jmp off
 .@  sta yb
-    cmp OUTL + base, x : bne fcy_new   ; y moved (the common case)
+    cmp LY + base, x : bne fcy_new     ; y moved (the common case)
     ldy pxl : lda SHR6, y : ora lvl : sta xf
     cmp OUTP + base, x : bne addr
-    lda colb : cmp OUTH + base, x : beq delta
+    lda colb : cmp LCOL + base, x : beq delta  ; (LCOL = &ff while off: never a column)
     bra addr
 .fcy_new
     ldy pxl : lda SHR6, y : ora lvl : sta xf
 .addr
     lda #1 : sta DIRTY + base, x    ; (2, less this frame's buffer: delta's dec done here)
-    lda colb : sta OUTH + base, x : lda yb : sta OUTL + base, x
+    lda colb : sta LCOL + base, x : lda yb : sta LY + base, x
     lda xf : sta OUTP + base, x
+    ldy yb : clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
+    ldy yb : lda PROWH, y : ldy colb : adc PCOLH, y : sta OUTH + base, x
     bra fdirtied
 .off
     lda OUTH + base, x : cmp #&ff : beq delta    ; (already off: A = &ff, OUTH unchanged)
     lda #2 : sta DIRTY + base, x
-    lda #&ff : sta OUTH + base, x
+    lda #&ff : sta OUTH + base, x : sta LCOL + base, x
 .delta
     lda DIRTY + base, x : bne @+ : jmp next
 .@  dec DIRTY + base, x
 .fdirtied
     txa : tay                       ; (the buffer's arrays through bhp, blp, bpp: (zp), Y)
     lda OUTH + base, x : cmp (bhp), y : bne changed
-    bpl @+ : jmp next               ; OUTH = &ff (off) is the only value with bit 7 (columns &30-&7F)
+    cmp #&ff : bne @+ : jmp next    ; OUTH = &ff: off
 .@  lda OUTL + base, x : cmp (blp), y : bne changed
     lda OUTP + base, x : cmp (bpp), y : bne changed
     jmp next
@@ -530,7 +535,7 @@ MACRO FPASS base, n, lim
     lda (bpp), y : ora #&80 : EMITA
 .drawnew
     lda OUTH + base, x : sta (bhp), y
-    bmi next                        ; (OUTH is &ff (off) or a column &30-&7F: N set = off)
+    cmp #&ff : beq next             ; (OUTH = &ff: off)
     lda OUTL + base, x : sta (blp), y
     lda OUTP + base, x : sta (bpp), y
     EMITX OUTH + base
@@ -639,7 +644,7 @@ SECTION Para, org = &0800, cmos = 1, filename = "PARA"
     stz DXL, x : stz DXH, x : stz DYL, x : stz DYH, x
     stz DXL + 256, x : stz DXH + 256, x : stz DYL + 256, x : stz DYH + 256, x
     lda #&ff : sta B0H, x : sta B0H + 256, x : sta B1H, x : sta B1H + 256, x
-    sta OUTH, x : sta OUTH + 256, x
+    sta OUTH, x : sta OUTH + 256, x : sta LCOL, x : sta LCOL + 256, x
     stz FORCE, x : stz FORCE + 256, x : stz DIRTY, x : stz DIRTY + 256, x
     stz OXL, x : stz OXH, x : stz OYL, x : stz OYH, x
     stz OXL + 256, x : stz OXH + 256, x : stz OYL + 256, x : stz OYH + 256, x
@@ -1172,7 +1177,8 @@ OUTH = ARRAYS + &800 + 9 * &200
 OUTP = ARRAYS + &800 + 10 * &200
 PXH = ARRAYS + &800 + 11 * &200
 PYH = ARRAYS + &800 + 12 * &200
-\ (ARRAYS + &800 + 13, 14 * &200: free since lever H)
+LCOL = ARRAYS + &800 + 13 * &200    ; the column + &30 (&ff off) and row the address was made for
+LY = ARRAYS + &800 + 14 * &200
 FORCE = ARRAYS + &800 + 15 * &200
 DIRTY = ARRAYS + &800 + 16 * &200
 B0H = ARRAYS + &800 + 17 * &200

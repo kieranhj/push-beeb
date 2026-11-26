@@ -120,12 +120,9 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .particle
     RD
     cmp #&30 : bcs @+ : jmp command ; below &30: a command (no screen address is)
-.@  tax                             ; column + &30, then the row: the address (lever H)
-    RD : tay
-    clc : lda ROWLO, y : adc COLLO - &30, x : sta a1
-    lda PROWH, y : adc COLHI - &30, x   ; (bit 7: line 2 is the next character row)
-    bmi wrap
-.@  sta a1 + 1
+.@  bmi wrap                        ; the address, hi (bit 7: line 2 is the next character row)
+    sta a1 + 1
+    RD : sta a1                     ; then lo (the co-processor makes it: lever H undone)
     RD : bmi erase
     tax                             ; the pattern in X (the column is dead)
     lda (a1) : ora PA1, x : sta (a1)
@@ -147,7 +144,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .wrap
     \ line 2 is the next character row: a2 = a1 + 633
     and #&7f : sta a1 + 1
-    lda a1 : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1   ; (C = 0: PROWH + COLHI never carries)
+    RD : sta a1
+    clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
     RD : bmi werase
     tax                             ; (X: the pattern - dead at particle and every command)
     lda (a1) : ora PA1, x : sta (a1)
@@ -171,12 +169,9 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .eparticle
     RD
     cmp #&30 : bcc ecommand_a5a
-    tax                             ; column + &30, then the row: the address (lever H)
-    RD : tay
-    clc : lda ROWLO, y : adc COLLO - &30, x : sta a1
-    lda PROWH, y : adc COLHI - &30, x   ; (bit 7: line 2 is the next character row)
-    bpl @+ : jmp ewrap
+    bpl @+ : jmp ewrap              ; the address, hi (bit 7: line 2 is the next character row)
 .@  sta a1 + 1
+    RD : sta a1                     ; then lo
     RD : and #&7f : tax             ; the pattern in X (dead after: eparticle and command set X)
     lda (a1) : eor PA1, x : sta (a1)
     ldy #1 : lda (a1), y : eor PA2, x : sta (a1), y
@@ -186,7 +181,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     jmp eparticle
 .ewrap
     and #&7f : sta a1 + 1
-    lda a1 : clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
+    RD : sta a1
+    clc : adc #LO(633) : sta a2 : lda a1 + 1 : adc #HI(633) : sta a2 + 1
     RD : and #&7f : tax
     lda (a1) : eor PA1, x : sta (a1)
     lda (a2) : eor PA2, x : sta (a2)
@@ -195,7 +191,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda PB2, x : eor (a2), y : sta (a2), y
 .@  jmp eparticle
 
-\ the stream (lever H): column + &30 (&30-&7F), row (0-254), pattern (bit 7: erase); below &30
+\ the stream: the screen address hi (&30-&7F; bit 7: line 2 in the next character row), lo,
+\ the pattern (bit 7: erase); below &30
 \ ---- commands: &00 end of frame, &01 id palette, &02 xl xh yl yh r the ball, &03 g greets,
 \ &04 id ny text (ny = -y), &05 n shape ----
 .command

@@ -173,7 +173,8 @@ for the music, the greets (1 bpp, 10 KB each), text. Co-processor (64 KB): code 
   E the shorter lerp tail, D the free-particle fast path, C the shapes to host bank 7 then B the
   co-processor's output queue, F/G per-scene particle counts and ball radius, then the grind.
   Done: A, E, D, C, the decay as one multiply (decision 13); B measured and reverted (+0.3%);
-  H, the screen address on the host (+1.3%; the host's idle now 7-26% in the slow scenes).
+  H, the screen address on the host (+1.3%; the host's idle now 7-26% in the slow scenes);
+  H undone 2026-11-26 once the host was the limit (host work -15.7%, co-processor +2.9%).
   F (decision 14): per-scene counts fitted for 25 Hz; G (decision 15): the ball x 0.8. The demo
   2.031 fields a frame, every scene 48-50 frames per 100 fields bar one-off pauses.
   Next: KC's eye on the counts; the pauses (the greets' page loads, 13 fields; the credits'
