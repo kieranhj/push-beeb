@@ -324,7 +324,7 @@ MACRO PASS base, n, lim
     sta fh + 1 : inc a : sta fl + 1
     DMUL dxl, dxh
     DMUL dyl, dyh
-    clc : lda dxl : sta DXL + base, x : adc OXL + base, x : sta pxl : lda dxh : sta DXH + base, x : adc OXH + base, x : sta pxh
+    lda dxl : sta DXL + base, x : adc OXL + base, x : sta pxl : lda dxh : sta DXH + base, x : adc OXH + base, x : sta pxh    ; (C clear: DMUL leaves C clear on both paths, as the second DMUL relies on)
     clc : lda dyl : sta DYL + base, x : adc OYL + base, x : sta pyl : lda dyh : sta DYH + base, x : adc OYH + base, x : sta pyh
     \ under 2 px it snaps home (and p = o); d is stored already, so not snapping skips .keep
     lda dxh : ora dyh : beq small
@@ -531,9 +531,10 @@ MACRO FPASS base, n, lim
     sec : lda #LO(CY) : sbc pyl : sta pyl : lda #HI(CY) : sbc pyh
     cmp #64 : bcc @+ : jmp off
 .@  tay : lda SHL2, y : ldy pyl : ora SHR6, y
-    cmp #255 : bne @+ : jmp off
-.@  sta yb
-    cmp LY + base, x : bne fcy_new     ; y moved (the common case)
+    sta yb
+    cmp LY + base, x : beq fsame_f8b0  ; (LY is never 255: the row-255 test only where y moved)
+    cmp #255 : bne fcy_new : jmp off   ; y moved (the common case); row 255: the second line off-screen
+.fsame_f8b0
     ldy pxl : lda SHR6, y : ora lvl    ; (xf: LY = yb already on this path)
     cmp OUTP + base, x : bne addr
     lda colb : cmp LCOL + base, x : beq delta  ; (LCOL = &ff while off: never a column)
@@ -922,16 +923,15 @@ ENDIF
 .@  lda #CMD_TEXT : jsr send : lda text : jsr send : lda tny : jsr send
     lda #CMD_BALL : jsr send
     \ x = ballx / 64 + 160, y = 128 - bally / 64 (16-bit), r = (ballr + 4) / 8
-    lda ballx : sta tmp : lda ballx + 1
-    asl tmp : rol a : asl tmp : rol a : sta tmp     ; (ballx << 2) >> 8: px, low byte
-    lda ballx + 1 : asl a : rol a : rol a : and #3 : eor #2 : tax   ; ballx hi bits 7-6, bit 1 flipped: the px hi byte + 2
-    clc : lda tmp : adc #160 : jsr send : txa : adc #&fe : jsr send ; (X - 2 + C)
-    lda bally : sta tmp : lda bally + 1
-    asl tmp : rol a : asl tmp : rol a : sta tmp
-    lda bally + 1 : asl a : rol a : rol a : and #3 : eor #&fd : tax ; bally hi bits 7-6: NOT (the py hi byte) - 2
-    sec : lda #128 : sbc tmp : jsr send : txa : adc #2 : jsr send   ; 0 - hi - borrow = NOT hi + C
+    ldy ballx + 1 : lda SHR6, y : eor #2 : tax          ; ballx hi bits 7-6, bit 1 flipped: the px hi byte + 2
+    lda SHL2, y : ldy ballx : ora SHR6, y              ; (ballx << 2) >> 8: px, low byte
+    clc : adc #160 : jsr send : txa : adc #&fe : jsr send ; (X - 2 + C)
+    ldy bally + 1 : lda SHR6, y : eor #&fd : tax        ; bally hi bits 7-6: NOT (the py hi byte) - 2
+    lda SHL2, y : ldy bally : ora SHR6, y              ; (bally << 2) >> 8
+    eor #&ff : clc : adc #129 : jsr send : txa : adc #2 : jsr send ; 128 - lo = NOT lo + 129 (C as sbc's); 0 - hi - borrow = NOT hi + C
     lda ballr : clc : adc #4 : lsr a : lsr a : lsr a : jsr send
     rts
+    EQUB 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0   ; (never run: 18 bytes keep the code after where it was - push's bpl pxj_g2 would cross a page)
 }
 
 \ this frame's buffer's arrays (B0x or B1x, by the frame's parity) for the pass over 0-239 / 240-

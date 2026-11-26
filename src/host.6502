@@ -145,8 +145,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     ldy #1
     lda (a1), y : and EM - &80, x : sta (a1), y
     lda PB1 - &80, x : beq particle ; no second byte (PB1 is 0 exactly where EMB is &ff)
-    lda EMB - &80, x : ldy #8 : and (a1), y : sta (a1), y
-    lda EMB - &80, x : iny : and (a1), y : sta (a1), y
+    lda #&77 : ldy #8 : and (a1), y : sta (a1), y   ; (EMB where PB1 is not 0, xf = 3: &77, the next byte's pixel 0)
+    lda #&77 : iny : and (a1), y : sta (a1), y
     jmp particle
 .wrap
     \ line 2 is the next character row: a2 = a1 + 633
@@ -166,7 +166,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda (a1) : and EM, x : sta (a1)
     lda (a2) : and EM, x : sta (a2)
     lda PB1, x : beq @+             ; (PB1 = 0 exactly where EMB = &FF: no straddle byte)
-    ldy #8 : lda EMB, x : and (a1), y : sta (a1), y
+    ldy #8 : lda #&77 : and (a1), y : sta (a1), y   ; (EMB = &77 here, as in erase; the line below keeps EMB, x: a byte fewer would slide ewrap's beq across &1100)
     lda EMB, x : and (a2), y : sta (a2), y
 .@  jmp particle
 .ecommand_a5a
