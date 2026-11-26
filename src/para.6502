@@ -165,13 +165,16 @@ MACRO ORIGIN base
     lda GRID_THH + base, x : adc ang + 1
     tay
     lda SINPG, y : sta sinp + 1
-    lda COSPG, y : sta cosp + 1
+    inc a : sta cosp + 1                        ; COSPG = SINPG + 1
     lda SHL2, y : ldy tl : ora SHR6, y : tay
-    lda (sinp), y : sta bs
-    lda (cosp), y : tay : MULY      ; r x 128 cos -> / 2 = s10.6
-    cmp #&80 : ror a : sta OXH + base, x : lda plo : ror a : sta OXL + base, x
-    ldy bs : MULY
-    cmp #&80 : ror a : sta OYH + base, x : lda plo : ror a : sta OYL + base, x
+    lda (sinp), y : sta bs : eor #&ff : sta plo     ; plo = ~bs (the sin multiply's second index)
+    lda (cosp), y : tay : eor #&ff : sta tl         ; tl = ~bc; MULY inline, lo straight to OXL
+    lda (t1hi), y : sta phi : lda (t1lo), y : ldy tl
+    sec : sbc (t3lo), y : sta OXL + base, x : lda phi : sbc (t3hi), y      ; r x 128 cos -> / 2 = s10.6
+    cmp #&80 : ror a : sta OXH + base, x : ror OXL + base, x
+    ldy bs : lda (t1hi), y : sta phi : lda (t1lo), y : ldy plo
+    sec : sbc (t3lo), y : sta OYL + base, x : lda phi : sbc (t3hi), y
+    cmp #&80 : ror a : sta OYH + base, x : ror OYL + base, x
 ENDMACRO
 
 \ ---- origins due this frame: i = phase, phase + 8, ... below lim ----
