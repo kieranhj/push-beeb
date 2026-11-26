@@ -51,6 +51,9 @@ jsbeeb via `JSBEEB_SRC=D:/beeb/third-party/jsbeeb-latest/src`; a Master fits the
 
 ## Traps
 
+- The host takes every interrupt itself (IRQ1V: the bass, then VSync; all else off at its chip):
+  nothing may rely on the MOS's interrupt work (VDU 19, TIME, keys, the sound driver, events).
+
 - The co-processor must not write R4 before the host's hello: the host OS takes it as a
   system-control byte and the boot wedges (Rose).
 - Baron: branches go out of range easily in the long PASS macro - use `bcc @+ : jmp x`.

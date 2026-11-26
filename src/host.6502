@@ -25,7 +25,7 @@ frames = &7D                 ; 2 bytes
 hstall = &80                 ; 3 bytes
 col = &83 : yy = &84 : pat = &85 : flg = &86
 vcount = &87 : lastflip = &88       ; fields (the VSync event), and at the last flip
-EVNTV = &0220
+IRQ1V = &0204
 MUSIC_INIT = &2000 : MUSIC_TICK = &2003
 musicon = &A8                       ; (the player's zero page: &A0-&A3)
 fpend = &A9                         ; fields not yet sent to the co-processor
@@ -44,9 +44,6 @@ MACRO RD
 }
 ENDMACRO
 
-MACRO VDU b
-    lda #b : jsr OSWRCH
-ENDMACRO
 
 SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filename = "HOST"
 \ Entered from the Tube host's OSWRCH: the co-processor pointed WRCHV here and sent one
@@ -57,8 +54,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     sei
     ldx #&ff : txs
     lda #&0f : sta R1S              ; clear Q, I, J, M: no Tube IRQs or NMIs either side
-    \ WRCHV back to the MOS's own (its default vector table, at (&FFB7)): we call OSWRCH later
-    \ (the palette), and the co-processor's hook would bring us back here
+    \ WRCHV back to the MOS's own (its default vector table, at (&FFB7)): the co-processor's hook
+    \ would bring any later OSWRCH back here
     lda &ffb7 : sta a1 : lda &ffb8 : sta a1 + 1
     ldy #&0e : lda (a1), y : sta &020e : iny : lda (a1), y : sta &020f
 .@  bit R1S : bpl @+ : lda R1D : bra @-
@@ -78,10 +75,14 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda ACCCON : and #&fe : sta ACCCON  ; display main, draw shadow
     lda #1 : sta buf
     stz frames : stz frames + 1 : stz hstall : stz hstall + 1 : stz hstall + 2
-    \ count fields: the VSync event (4), through the MOS's interrupt handler
+    \ the interrupt is ours (irq, below): every source but VSync and the bass off at its chip
     stz musicon
-    lda #LO(vsync_event) : sta EVNTV : lda #HI(vsync_event) : sta EVNTV + 1
-    lda #14 : ldx #4 : jsr OSBYTE   ; enable event 4
+    sei
+    lda #LO(irq) : sta IRQ1V : lda #HI(irq) : sta IRQ1V + 1   ; (MUSIC_INIT puts the bass first)
+    lda #&7d : sta &fe4e                ; System VIA: all off but CA1, VSync (the 100 Hz clock, keys, ADC)
+    lda #&7f : sta &fe4d                ; (and any flag already up)
+    lda #&3f : sta &fe6e                ; User VIA: all off but T1 (the bass: MUSIC_INIT enables it)
+    lda &0250 : and #&1f : ora #&40 : sta &fe08   ; the ACIA: no receive or transmit interrupt
     stz vcount : stz lastflip : stz fpend
     lda #&ff : sta palpend : sta palcur
     \ the music: the tune's tail into HAZEL, the player started (bank 4 and HAZEL paged in). The
@@ -103,7 +104,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .@  stz gt, x : stz gq0, x : stz gq1, x : stz gspl, x : stz gsph, x
     dex : bpl @-
     stz gidq
-    lda #&20 : sta &fe6e                ; (User VIA T2: no interrupt; the VSync event restarts it)
+    lda #&20 : sta &fe6e                ; (User VIA T2: no interrupt; irq restarts it at VSync)
     stz gcur : stz gb : stz gb + 1 : stz tcur : stz tb : stz tb + 1 : stz trep : stz trep + 1
     lda vcount : sta lastflip           ; (the fields of the load don't count)
     stz ballr0 : stz ballr0 + 1                 ; no ball in either buffer yet
@@ -344,17 +345,22 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     rts
 }
 
-\ the palette: logical 1-3 to PALC[id * 3 ..] (the decided colours, PLAN.md), through VDU 19
+\ the palette: logical 1-3 to PALC[id * 3 ..] (the decided colours, PLAN.md), straight to the
+\ video ULA's palette register (KC 2026-11-26: not VDU 19, whose change waited on the MOS's VSync
+\ work, no longer run). MODE 1: logical colour c is the 4 of the 16 entries whose bits 3 and 1
+\ are c's (ULAI); each write is the entry in the top nibble, the physical colour EOR 7 below.
 .set_palette
 {
     lda palcur : asl a : clc : adc palcur : tax     ; id * 3
-    ldy #1
-.loop
-    lda #19 : jsr OSWRCH : tya : jsr OSWRCH
-    lda PALC, x : jsr OSWRCH
-    lda #0 : jsr OSWRCH : jsr OSWRCH : jsr OSWRCH
-    inx : iny : cpy #4 : bne loop
+    ldy #0
+.c  lda PALC, x : eor #7 : sta pt
+.i  lda ULAI, y : ora pt : sta &fe21
+    iny : tya : and #3 : bne i
+    inx : cpy #12 : bne c
     rts
+.ULAI
+    EQUB &20, &30, &60, &70, &80, &90, &C0, &D0, &A0, &B0, &E0, &F0
+.pt SKIP 1
 }
 \ track.py PALETTES: black; green-white; red-magenta; red additive (fire); blue-cyan; red-yellow
 .PALC
@@ -370,22 +376,29 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     EQUB 0, 0, 1
 .ballxl0 SKIP 2 : .ballxh0 SKIP 2 : .ballyl0 SKIP 2 : .ballyh0 SKIP 2 : .ballr0 SKIP 2
 
+\ ---- the interrupt, all of it ours (KC 2026-11-26: nothing handed back to the MOS's handler).
+\ The MOS's entry (&E59E: A to &FC, the BRK test) jumps through IRQ1V: the bass (src/music.asm)
+\ first, which chains here. The only other source left on is VSync (host init); anything else
+\ returns at once. A is in &FC (the 65C12 clears D itself).
+.irq
+    lda &fe4d : and #2 : beq out        ; System VIA CA1: VSync
+    sta &fe4d
 .vsync_event
-    cmp #4 : bne out
     inc vcount
     lda #LO(FIELDUS) : sta &fe68 : lda #HI(FIELDUS) : sta &fe69   ; User VIA T2: the field's time left (the flip's idle work)
     lda musicon : beq out
     \ the music's 50 Hz frame: bank 4 and HAZEL in, the player, back
-    php : pha : txa : pha : tya : pha
+    phx : phy
     lda &f4 : pha
     lda #4 : sta &f4 : sta &fe30
     lda ACCCON : ora #8 : sta ACCCON
     jsr MUSIC_TICK
     lda ACCCON : and #&f7 : sta ACCCON
     pla : sta &f4 : sta &fe30
-    pla : tay : pla : tax : pla : plp
+    ply : plx
 .out
-    rts
+    lda &fc
+    rti
 
 ALIGN 256
 INCLUDE "../build/tables_host.6502"

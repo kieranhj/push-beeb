@@ -162,7 +162,7 @@ for the music, the greets (1 bpp, 10 KB each), text. Co-processor (64 KB): code 
    time lock keeps the track on the music's time. Every scene matches the reference by eye
    (work/compare_*.png) where the frame rate allows. **Speed is the open item**: 3.1 fields a
    frame over the demo (16 fps), 21-50 frames per 100 fields by scene (the report's table).
-5. **Music - done in jsbeeb**: the Push SN VGI (space-trip-beeb) on the host's VSync event,
+5. **Music - done in jsbeeb**: the Push SN VGI (space-trip-beeb) on the host's VSync interrupt,
    from bank 4 + HAZEL. **Still to do**: the speed (KC's call on the particle count / frame
    rate), KC's Turbo, the release.
 
@@ -175,6 +175,8 @@ for the music, the greets (1 bpp, 10 KB each), text. Co-processor (64 KB): code 
   Done: A, E, D, C, the decay as one multiply (decision 13); B measured and reverted (+0.3%);
   H, the screen address on the host (+1.3%; the host's idle now 7-26% in the slow scenes);
   H undone 2026-11-26 once the host was the limit (host work -15.7%, co-processor +2.9%).
+  The interrupt all the host's own (KC 2026-11-26): IRQ1V, every source but VSync and the bass
+  off at its chip, the palette straight to the ULA: the host's interrupt time 7,868 -> 4,619 a frame.
   F (decision 14): per-scene counts fitted for 25 Hz; G (decision 15): the ball x 0.8. The demo
   2.031 fields a frame, every scene 48-50 frames per 100 fields bar one-off pauses.
   Next: KC's eye on the counts; the pauses (the greets' page loads, 13 fields; the credits'
