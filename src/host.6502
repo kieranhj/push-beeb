@@ -606,7 +606,9 @@ TNY = 110
     jsr text_block : ldx buf
 .@  lda tcur : sta tb, x : stz tnb, x : stz trep, x
 .same
-    lda tcur : beq out
+    tay : bne same_go_c217              ; (A = tcur on both ways in: line 593's lda tcur, or .@'s)
+    rts                                 ; (no text: an rts on this page, not beq out across it)
+.same_go_c217
     sta tid
     lda tvis : cmp tnb, x : beq hold : bcc less
     sec : sbc tnb, x : sta tnr          ; more of it: rows tnb .. tvis - 1 drawn
