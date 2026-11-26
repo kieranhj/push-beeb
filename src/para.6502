@@ -241,6 +241,12 @@ MACRO PASS base, n, lim
     lda lim : ldy alloff : beq plimset : txa
 .plimset
     sta plimk + 1
+    \ the ball's box into the immediates of the four box tests below (no write to them in the pass);
+    \ the first two enter with C = 0 (from the cpx's bcc), so their sbc takes bx0 - 1, by0 - 1
+    lda bx0 : sta fxk_g3 + 4 : dec a : sta pxk_g3 + 4
+    lda bxw : sta pxk_g3 + 6 : sta fxk_g3 + 6
+    lda by0 : sta fyk_g3 + 4 : dec a : sta pyk_g3 + 4
+    lda byw : sta pyk_g3 + 6 : sta fyk_g3 + 6
 .particle
 .plimk
     cpx #0 : bcc @+ : jmp off       ; not live (or alloff): off (the immediate: lim, or 0)
@@ -248,8 +254,10 @@ MACRO PASS base, n, lim
     stz FORCE + base, x : jmp full
 .@
     \ the ball close? p's hi bytes in the frame's box
-    lda PXH + base, x : sec : sbc bx0 : cmp bxw : bcs farb
-    lda PYH + base, x : sec : sbc by0 : cmp byw : bcs farb
+.pxk_g3                             ; (C = 0: sbc #bx0 - 1, cmp #bxw; self-modified above)
+    lda PXH + base, x : sbc #0 : cmp #0 : bcs farb
+.pyk_g3                             ; (C = 0 from the cmp above: sbc #by0 - 1, cmp #byw)
+    lda PYH + base, x : sbc #0 : cmp #0 : bcs farb
     jmp full
 .farb
     lda DXL + base, x : ora DXH + base, x : ora DYL + base, x : ora DYH + base, x
@@ -275,8 +283,10 @@ MACRO PASS base, n, lim
     lda DYL + base, x : sta dyl : lda DYH + base, x : sta dyh
     clc : lda OXL + base, x : adc dxl : sta pxl : lda OXH + base, x : adc dxh : sta pxh
     clc : lda OYL + base, x : adc dyl : sta pyl : lda OYH + base, x : adc dyh : sta pyh
-    lda pxh : sec : sbc bx0 : cmp bxw : bcs far
-    lda pyh : sec : sbc by0 : cmp byw : bcs far
+.fxk_g3                             ; (sbc #bx0, cmp #bxw: self-modified above)
+    lda pxh : sec : sbc #0 : cmp #0 : bcs far
+.fyk_g3                             ; (sbc #by0, cmp #byw)
+    lda pyh : sec : sbc #0 : cmp #0 : bcs far
     sec : lda bxl : sbc pxl : sta exl : lda bxh : sbc pxh : sta exh
     sec : lda byl : sbc pyl : sta eyl : lda byh : sbc pyh : sta eyh
     jsr push                        ; (out of line: changes d)
@@ -336,31 +346,35 @@ MACRO PASS base, n, lim
     \ the pixel: X = p + CX (col = hi, x mod 4 = lo >> 6); y from CY - p
 .pixel
     ASSERT LO(CX) = 0                ; pxl + 0 with C clear: pxl and C unchanged
-    clc : lda pxh : adc #HI(CX)
-    cmp #80 : bcc @+ : jmp off      ; off the left (negative) or right
-.@
-    adc #&30 : sta colb             ; (C clear) column + &30: the stream's first byte
-    cmp #&30 + 79 : bne @+
-    lda pxl : cmp #&c0 : bcc @+ : jmp off   ; x = 319: the second pixel is off-screen
-.@
-    sec : lda #LO(CY) : sbc pyl : sta pyl : lda #HI(CY) : sbc pyh
-    cmp #64 : bcc @+ : jmp off      ; off the top or bottom
-.@  tay : lda SHL2, y : ldy pyl : ora SHR6, y
-    cmp #255 : bne @+ : jmp off     ; the second line is off-screen
-.@  sta yb
+    sec : lda #LO(CY) : sbc pyl : tay : lda #HI(CY) : sbc pyh   ; (y first; Y = CY - p lo, pyl not stored: not read again)
+    cmp #64 : bcc pyok_f19a : jmp off      ; off the top or bottom
+.pyok_f19a
+    asl a : asl a : ora SHR6, y     ; (hi < 64: hi << 2 is SHL2's value)
+    cmp #255 : bne pyok_f19b : jmp off     ; the second line is off-screen
+.pyok_f19b
+    sta yb                          ; (C clear: A < 255)
     ldy pxl : lda SHR6, y : ora lvl : sta xf
+    lda pxh : adc #HI(CX)           ; (C clear from cmp #255)
+    cmp #80 : bcc pxok_f19a : jmp off      ; off the left (negative) or right
+.pxok_f19a
+    adc #&30 : sta colb             ; (C clear) column + &30: the stream's first byte
+    cmp #&30 + 79 : bne pxok_f19c
+    lda pxl : cmp #&c0 : bcc pxok_f19b : jmp off   ; x = 319: the second pixel is off-screen
+.pxok_f19b
+    lda colb
+.pxok_f19c
     \ unchanged pixel and colour: nothing to send (LCOL = &ff while off: never a column)
-    lda colb : cmp LCOL + base, x : bne addr
+    cmp LCOL + base, x : bne addr   ; (A = colb)
     lda yb : cmp LY + base, x : bne addr
     lda xf : cmp OUTP + base, x : beq delta
 .addr
     lda #1 : sta DIRTY + base, x    ; both buffers need it: this one is handled just below, 1 left
-    lda colb : sta LCOL + base, x : lda yb : sta LY + base, x
-    lda xf : sta OUTP + base, x
+    lda xf : sta OUTP + base, x : lda colb : sta LCOL + base, x
+    lda yb : sta LY + base, x : tay ; (Y = yb)
     \ the stream is the screen address (hi, PROWH's bit 7: line 2 is the next character row; lo)
     \ and the pattern: the co-processor makes the address (lever H undone, 2026-11-26)
-    ldy yb : clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
-    ldy yb : lda PROWH, y : ldy colb : adc PCOLH, y : sta OUTH + base, x
+    clc : lda PROWL, y : ldy colb : adc PCOLL, y : sta OUTL + base, x
+    lda PCOLH, y : ldy yb : adc PROWH, y : sta OUTH + base, x   ; (Y = colb; C kept)
     \ .delta inlined: DIRTY was 2 (now 1, its dec done); OUTH is never &ff (y 255 is off)
     txa : tay
     lda OUTH + base, x : cmp (bhp), y : bne changed
@@ -436,25 +450,23 @@ MACRO FPASS base, n, lim
     eor #&ff : sec : adc vyl : sta VYL + base, x : tya : sbc tmp2 : sta VYH + base, x
 .moved
     \ o += v >> 5 (2 ticks of v / 64: v is 1/4096 px, o 1/64)
-    ldy VXL + base, x : lda SHR5, y : ldy VXH + base, x : ora SHL3, y : clc : adc OXL + base, x : sta OXL + base, x
-    lda ASR5, y : adc OXH + base, x : sta OXH + base, x
-    ldy VYL + base, x : lda SHR5, y : ldy VYH + base, x : ora SHL3, y : clc : adc OYL + base, x : sta OYL + base, x
-    lda ASR5, y : adc OYH + base, x : sta OYH + base, x
+    ldy VXL + base, x : lda SHR5, y : ldy VXH + base, x : ora SHL3, y : clc : adc OXL + base, x : sta OXL + base, x : sta pxl
+    lda ASR5, y : adc OXH + base, x : sta OXH + base, x : sta pxh
+    ldy VYL + base, x : lda SHR5, y : ldy VYH + base, x : ora SHL3, y : clc : adc OYL + base, x : sta OYL + base, x : sta pyl
+    lda ASR5, y : adc OYH + base, x : sta OYH + base, x : sta pyh   ; (p = o from here: quick needs no copy)
     \ d = 0 and away from the ball (most of them): p = o, at rest's colour
     lda DXL + base, x : ora DXH + base, x : ora DYL + base, x : ora DYH + base, x : bne slow
-    lda OXH + base, x : sta pxh : sec : sbc bx0 : cmp bxw : bcs quick
-    lda OYH + base, x : sec : sbc by0 : cmp byw : bcc slow
+    lda pxh : sec : sbc bx0 : cmp bxw : bcs quick
+    lda pyh : sec : sbc by0 : cmp byw : bcc slow
 .quick
-    lda OXL + base, x : sta pxl
-    lda OYL + base, x : sta pyl : lda OYH + base, x : sta pyh
     stz dxh : stz dyh
     jmp bounds
 .slow
-    \ p = o + d; the push
-    lda DYL + base, x : sta dyl : clc : adc OYL + base, x : sta pyl
-    lda DYH + base, x : sta dyh : adc OYH + base, x : sta pyh
-    lda DXL + base, x : sta dxl : clc : adc OXL + base, x : sta pxl
-    lda DXH + base, x : sta dxh : adc OXH + base, x : sta pxh
+    \ p = o + d (p = o on entry); the push
+    lda DYL + base, x : sta dyl : clc : adc pyl : sta pyl
+    lda DYH + base, x : sta dyh : adc pyh : sta pyh
+    lda DXL + base, x : sta dxl : clc : adc pxl : sta pxl
+    lda DXH + base, x : sta dxh : adc pxh : sta pxh
     sec : sbc bx0 : cmp bxw : bcs fnz_far
     lda pyh : sec : sbc by0 : cmp byw : bcs fnz_far
     sec : lda bxl : sbc pxl : sta exl : lda bxh : sbc pxh : sta exh
@@ -531,6 +543,11 @@ MACRO FPASS base, n, lim
     lda PCOLH, y : ldy yb : adc PROWH, y : sta OUTH + base, x
     bra fdirtied
 .off
+    lda OUTH + base, x : eor #&ff : ora DIRTY + base, x : bne offx_ac8   ; (0: already off and erased from both buffers, the common case)
+    inx : cpx #n : beq offd_ac8 : jmp particle   ; (.next inlined: A = 0 as before)
+.offd_ac8
+    jmp done
+.offx_ac8
     lda OUTH + base, x : cmp #&ff : beq delta    ; (already off: A = &ff, OUTH unchanged)
     lda #2 : sta DIRTY + base, x
     lda #&ff : sta OUTH + base, x : sta LCOL + base, x
