@@ -108,6 +108,7 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     stz gcur : stz gb : stz gb + 1 : stz tcur : stz tb : stz tb + 1 : stz trep : stz trep + 1
     lda vcount : sta lastflip           ; (the fields of the load don't count)
     stz ballr0 : stz ballr0 + 1                 ; no ball in either buffer yet
+    stz BVAL : stz BVAL + 1                     ; (nor spans)
     cli
 
 .frame
@@ -263,7 +264,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
 .ball_put
     ldx buf : ldy gb, x : bne @+
     sta bmode : jmp disc
-.@  jmp ball_eor
+.@  stz BVAL, x                         ; (drawn by EOR: no spans to clear by)
+    jmp ball_eor
 .ball_load                          ; X = buffer
     lda ballxl0, x : sta cxl : lda ballxh0, x : sta cxh
     lda ballyl0, x : sta cyl : lda ballyh0, x : sta cyh
@@ -400,12 +402,34 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     lda &fc
     rti
 
+\ (the ball's: moved here from its section, which is full)
+\ the middle bytes (A = &FF or 0): entered at bfillend - 4k to store k of them, at 8k .. 8
+.bfill
+    ldy #128 : sta (a1), y
+    ldy #120 : sta (a1), y
+    ldy #112 : sta (a1), y
+    ldy #104 : sta (a1), y
+    ldy #96 : sta (a1), y
+    ldy #88 : sta (a1), y
+    ldy #80 : sta (a1), y
+    ldy #72 : sta (a1), y
+    ldy #64 : sta (a1), y
+    ldy #56 : sta (a1), y
+    ldy #48 : sta (a1), y
+    ldy #40 : sta (a1), y
+    ldy #32 : sta (a1), y
+    ldy #24 : sta (a1), y
+    ldy #16 : sta (a1), y
+    ldy #8 : sta (a1), y
+.bfillend
+    rts
+ASSERT HI(bfill) = HI(bfillend)
 ALIGN 256
 INCLUDE "../build/tables_host.6502"
 .end
 ENDSECTION
 
-ASSERT end <= &2000                 ; the music player (src/music.asm) from &2000
+ASSERT end <= BSPANS                ; the ball's spans (below), then the music player from &2000
 
 \ the music: the player at &2000 (src/music.asm), its ring in HAZEL at &C100; the tune at &8000 in bank 4,
 \ its tail (TUNEB, loaded at &0900) copied on into HAZEL at &C000
@@ -643,11 +667,27 @@ ASSERT host2_end <= &3000              ; the screen
 \ (BALL is loaded at &0A00 by the boot: the cassette / RS423 buffers, unused.)
 bcb8 = &B0 : bp = &B1 : bmode = &B2 : bdy = &B3 : brows = &B4 : by = &B5
 blm = &B6 : brm = &B7 : bc0 = &B8 : bnb = &B9
+\ Each buffer's ball as drawn, a span a row (2026-11-26): its address, edge masks and middle
+\ bytes, 64 rows a buffer (r <= 31), at the top of the host's main RAM; the clear replays them.
+BSPANS = &1D70
+SAL = BSPANS : SAH = BSPANS + 128 : SLM = BSPANS + 256 : SRM = BSPANS + 384 : SNB = BSPANS + 512
+BCNT = BSPANS + 640 : BVAL = BSPANS + 642   ; each buffer's span count; its spans are the ball's
+ASSERT BVAL + 2 <= &2000
+bsi = &BA                           ; the next span
 SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filename = "BALL"
 .dout
     rts
 .disc
 {
+    lda #LO(row) : sta nj + 1 : lda #HI(row) : sta nj + 2
+    ldx buf
+    bit bmode : bmi drawing
+    lda BVAL, x : beq compute       ; a clear: by the spans it was drawn with, if any
+    jmp replay
+.drawing
+    lda #1 : sta BVAL, x : stz BCNT, x
+    txa : lsr a : ror a : lsr a : sta bsi   ; buffer x 64
+.compute
     lda cr : cmp #32 : bcc @+ : lda #31 : sta cr
 .@
     \ the columns: cb = cx >> 2 (signed; cx -64 .. 383, else no part of it shows)
@@ -660,12 +700,14 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     \ the rows: y = max(cy - r, 0) .. min(cy + r, 255)
     sec : lda cyl : sbc cr : sta yl : lda cyh : sbc #0 : sta yh
     clc : lda cyl : adc cr : sta x1l : lda cyh : adc #0 : sta x1h   ; (x1: the bottom row)
-    bmi dout                         ; all above the top
-    lda yh : beq top : bpl dout      ; all below the bottom
+    bmi dout2                        ; all above the top
+    lda yh : beq top : bpl dout2     ; all below the bottom
     stz yl                          ; (clipped at the top)
 .top
     lda x1h : beq @+ : lda #255 : sta x1l
-.@  lda x1l : sec : sbc yl : bcs rowsok : rts
+.@  lda x1l : sec : sbc yl : bcs rowsok
+.dout2
+    rts
 .rowsok
     inc a : sta brows
     lda yl : sta by : sec : sbc cyl : sta bdy   ; dy of the first row (-r .. r)
@@ -682,20 +724,27 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     txa : lsr a : lsr a : clc
 .dsc0 adc #0 : bpl @+   ; c0
     lda #&ff : sta blm : lda #0                      ; (clipped at the left)
-.@  cmp #80 : bcs next                              ; all right of the screen
+.@  cmp #80 : bcc @+ : jmp next                     ; all right of the screen
+.@
     sta bc0
     \ the right edge: v1 = p + hw + 32 = 2(p + 32) - v0 (~v0 + 2(p + 32) + 1, C = 0)
     txa : eor #&ff
 .dsv1 adc #65 : tax
     and #3 : tay : lda RMASK, y : sta brm
     txa : lsr a : lsr a : clc
-.dsc1 adc #0 : bmi next  ; c1 (all left of the screen)
+.dsc1 adc #0 : bpl @+ : jmp next  ; c1 (all left of the screen)
+.@
     cmp #80 : bcc @+
     lda #&ff : sta brm : lda #79                     ; (clipped at the right)
 .@  sec : sbc bc0 : sta bnb
     \ the address: ROW[y] + COL[c0]
     ldy by : ldx bc0
     clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
+    bit bmode : bpl edges           ; drawn: its span kept for the clear
+    ldy bsi : sta SAH, y : lda a1 : sta SAL, y
+    lda blm : sta SLM, y : lda brm : sta SRM, y : lda bnb : sta SNB, y
+    inc bsi
+.edges
     lda bnb : beq bnarrow
     lda blm                                          ; the left edge, at a1: colour 3 ORed in, or cleared to 0
     bit bmode : bpl blclr
@@ -704,11 +753,10 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     eor #&ff : and (a1) : sta (a1)
 .bldone
     lda bnb : dec a : beq last
-    asl a : asl a : eor #&ff : adc #LO(fillend + 1)  ; the fill's entry: FILLEND - 4 x (bytes) (C = 0: bytes < 64)
-    sta fj + 1                                       ; (its high byte stays HI(fillend): one page)
-    ASSERT HI(fill) = HI(fillend)
+    asl a : asl a : eor #&ff : adc #LO(bfillend + 1)  ; the fill's entry: FILLEND - 4 x (bytes) (C = 0: bytes < 64)
+    sta fj + 1                                       ; (its high byte stays HI(bfillend): one page)
     lda bmode
-.fj jsr fillend
+.fj jsr bfillend
 .last
     lda bnb : asl a : asl a : asl a : tay
     lda brm                                          ; the right edge, at a1 + 8 x bnb
@@ -716,33 +764,26 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     ora (a1), y : sta (a1), y
 .next
     inc by : inc bdy
-    dec brows : beq out : jmp row
+    dec brows : beq out
+.nj jmp row                         ; (row, or rrow replaying)
 .brclr
     eor #&ff : and (a1), y : sta (a1), y : bra next
 .bnarrow                                             ; one byte: both edges' masks in it
     lda blm : and brm : sta brm : bra last
 .out
-    rts
-\ the middle bytes (A = &FF or 0): entered at fillend - 4k to store k of them, at 8k .. 8
-.fill
-    ldy #128 : sta (a1), y
-    ldy #120 : sta (a1), y
-    ldy #112 : sta (a1), y
-    ldy #104 : sta (a1), y
-    ldy #96 : sta (a1), y
-    ldy #88 : sta (a1), y
-    ldy #80 : sta (a1), y
-    ldy #72 : sta (a1), y
-    ldy #64 : sta (a1), y
-    ldy #56 : sta (a1), y
-    ldy #48 : sta (a1), y
-    ldy #40 : sta (a1), y
-    ldy #32 : sta (a1), y
-    ldy #24 : sta (a1), y
-    ldy #16 : sta (a1), y
-    ldy #8 : sta (a1), y
-.fillend
-    rts
+    bit bmode : bpl @+              ; drawn: the spans kept (bsi - 64 x buffer: at most 63)
+    ldx buf : lda bsi : and #63 : sta BCNT, x
+.@  rts
+\ the clear by the spans: the same edges and fill, A = bmode = 0
+.replay
+    lda BCNT, x : beq out : sta brows
+    txa : lsr a : ror a : lsr a : sta bsi   ; buffer x 64
+    lda #LO(rrow) : sta nj + 1 : lda #HI(rrow) : sta nj + 2
+.rrow
+    ldy bsi : inc bsi
+    lda SAL, y : sta a1 : lda SAH, y : sta a1 + 1
+    lda SLM, y : sta blm : lda SRM, y : sta brm : lda SNB, y : sta bnb
+    jmp edges
 }
 .ball_end
 ENDSECTION
