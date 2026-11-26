@@ -208,7 +208,7 @@ def make_grid(W, H, x0, y0, sx, sy):
 # shape event: (Push's call, the coarse call)
 COARSE = {
     0: (make_circle(12, 12), make_circle(8, 18)),                                 # the opening: 225
-    2: (make_spiral(500, 4, 1, 0.3), make_spiral(290, 4 * 500 / 290, 1, 0.3 * 500 / 290)),
+    2: (make_spiral(500, 4, 1, 0.3), make_spiral(305, 4 * 500 / 305, 1, 0.3 * 500 / 305)),
     3: (make_circle(12, 12), make_circle(7, 144 / 7)),                            # the chain: 177, then 176, 168
     # the star: its rays read as lines while a ray's points are closer than the rays (Push: 6 px
     # against 14 at r 60), so fewer rays (16) with their rings closer (10.8 px), out to Push's 112
@@ -216,12 +216,12 @@ COARSE = {
     # a spiral reads while its points are closer along the arm than the arms are apart: Push's
     # radius (147.7) in 5.8 turns (Push: 7.7), ~15 px along against ~25 between (the first spiral,
     # 290 points, keeps Push's turns)
-    5: (make_spiral(490, 4, 1, 0.3), make_spiral(176, 5.8 * 256 / 176, 1, 146.7 / 175)),
+    5: (make_spiral(490, 4, 1, 0.3), make_spiral(192, 5.8 * 256 / 192, 1, 146.7 / 191)),
     6: (make_grid(24, 20, -137.5, -104.5, 11, 11), make_grid(14, 12, -137.5, -104.5, 253 / 13, 209 / 11)),
 }
 LOGO = {1: 225}                      # the PUSH logo (vertices) after the coarse opening: n
-THIN = {7: 0.35, 8: 0.5}
-EMIT = {3: 0.45, 4: 0.5, 6: 0.38}     # the emitters (configs): the fraction of Push's spawns kept
+THIN = {7: 0.38, 8: 0.5}
+EMIT = {3: 0.5, 4: 0.52, 6: 0.42}     # the emitters (configs): the fraction of Push's spawns kept
 BALL = 0.8                           # the drawn ball's radius x this (decisions.md 15)
 COLL = 0.8                           # the collider's (its push) radius x this (decisions.md 16)
 # shape events drawn smaller than Push's (decisions.md 17; KC: "make the first grid smaller, same
