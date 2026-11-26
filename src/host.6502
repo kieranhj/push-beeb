@@ -808,12 +808,12 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
 .edges                                               ; a clear by computing (bmode = 0)
     lda bnb : asl a : asl a : asl a : tax : lda blm : cpx #0 : bne cleft
 .cnarrow                                             ; one byte, cleared: both edges' masks in it
-    and brm : eor #&ff : and (a1) : sta (a1) : bra next
+    and brm : eor #&ff : and (a1) : sta (a1) : bra cjn
 \ the clear by the spans: the same edges and fill, cleared to 0 (SNB holds 8 x the middle bytes)
 .replay
     lda BCNT, x : beq out : sta brows
     txa : lsr a : ror a : lsr a : sta bsi   ; buffer x 64
-    lda #LO(rrow) : sta nj + 1 : lda #HI(rrow) : sta nj + 2
+    lda #LO(rnext) : sta cjn + 1    ; the rows' tail: rnext while replaying (nj stays row)
 .rrow
     ldy bsi : inc bsi
     lda SAL, y : sta a1 : lda SAH, y : sta a1 + 1
@@ -826,7 +826,11 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
 .cfj jsr bfillend
     txa : tay
     lda brm : eor #&ff : and (a1), y : sta (a1), y
-    jmp next
+.cjn jmp next                        ; (next, or rnext replaying: restored at its end)
+.rnext                              ; the replay's own tail: by and bdy unused here
+    dec brows : bne rrow
+    lda #LO(next) : sta cjn + 1 : rts   ; (bmode = 0 replaying: out would only rts)
+ASSERT HI(rnext) = HI(next)
 }
 .ball_end
 ENDSECTION

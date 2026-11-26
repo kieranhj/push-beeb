@@ -302,6 +302,15 @@ MACRO PASS base, n, lim
 .farz_c3
     lda pxh : sta PXH + base, x : lda pyh : sta PYH + base, x
     ldy rofs : lda LEVEL, y : sta lvl : jmp pixel
+\ (behind: adv >= 2, C set from the cpy, A = DFH0's page + 2 i0): one more doubling, and another
+\ if adv >= 3, at most 8 decays (i = 3); C clear into dfset_w98 for DMUL
+.dfslow_w98
+    adc #1                          ; + 2 (C set): i0 + 1; C clear (at most DFH0's page + 6)
+    cpy #3 : bcc dfset_w98 : adc #1 ; adv >= 3 (C set): + 2 again, C clear
+    cmp #HI(DFH0) + 8 : bcc dfset_w98 : lda #HI(DFH0) + 6 : clc : bra dfset_w98
+\ DFH0's page + 2 i for dcls 1, 3, 7 (i = 0, 1, 2: (dcls + 1) / 4); read at dftab_w98 - 1 + dcls
+.dftab_w98
+    EQUB HI(DFH0), 0, HI(DFH0) + 2, 0, 0, 0, HI(DFH0) + 4
 .farnz_c3
     \ decay on its frame: d x 0.9609 (d -= d/32 + d/128: 2 frames of Push's 0.99^2); a step class
     \ of 2^n frames decays 2^(n-1) times, and again for each track frame the time lock skipped,
@@ -309,13 +318,10 @@ MACRO PASS base, n, lim
     ldy dxh : lda STEPC, y : ldy dyh : and STEPC, y : sta dcls
     txa : eor frame : and dcls : beq ours : jmp decayed
 .ours
-    lda dcls : inc a : lsr a : lsr a    ; i = 0, 1, 2 (1, 2, 4 decays): (dcls 1, 3, 7 + 1) / 4
-    ldy adv : cpy #2 : bcc dfset : inc a        ; (behind: twice, four times; at most 8)
-    cpy #3 : bcc dfcap : inc a
-.dfcap
-    cmp #4 : bcc dfset : lda #3
-.dfset
-    asl a : adc #HI(DFH0) : sta fh + 1 : inc a : sta fl + 1
+    ldy dcls : lda dftab_w98 - 1, y     ; DFH0's page + 2 i0, i0 = (dcls 1, 3, 7 + 1) / 4
+    ldy adv : cpy #2 : bcs dfslow_w98   ; (behind: twice, four times; at most 8); falls with C clear
+.dfset_w98
+    sta fh + 1 : inc a : sta fl + 1
     DMUL dxl, dxh
     DMUL dyl, dyh
     clc : lda dxl : sta DXL + base, x : adc OXL + base, x : sta pxl : lda dxh : sta DXH + base, x : adc OXH + base, x : sta pxh
@@ -378,9 +384,12 @@ MACRO PASS base, n, lim
     \ .delta inlined: DIRTY was 2 (now 1, its dec done); OUTH is never &ff (y 255 is off)
     txa : tay
     lda OUTH + base, x : cmp (bhp), y : bne changed
-    lda OUTL + base, x : cmp (blp), y : bne changed
-    lda xf : cmp (bpp), y : bne changed
+    lda OUTL + base, x : cmp (blp), y : bne old_c60f   ; (the buffer has OUTH here, not &ff)
+    lda xf : cmp (bpp), y : bne old_c60f
+.jn_c60f
     jmp next
+.changed
+    lda (bhp), y : cmp #&ff : bne emit_c60f : jmp drawnew   ; (bra: out of range)
 .offon_d1                           ; it was on: now off (both buffers to erase)
     lda #2 : sta DIRTY + base, x
     lda #&ff : sta OUTH + base, x : sta LCOL + base, x
@@ -388,19 +397,17 @@ MACRO PASS base, n, lim
 .done_d1
     jmp done
 .off
-    lda OUTH + base, x : cmp #&ff : bne offon_d1   ; already off: OUTH is &ff, nothing to store
+    lda OUTH + base, x : eor #&ff : ora DIRTY + base, x : bne offslow_w54   ; already off (OUTH &ff) and both buffers have it: .next inlined
+    inx : cpx #n : beq done_d1 : jmp particle
+.offslow_w54
+    lda OUTH + base, x : inc a : bne offon_d1   ; OUTH = &ff: already off, nothing to store
 .delta
     lda DIRTY + base, x : bne @+    ; both buffers have it: .next inlined
     inx : cpx #n : beq done_d1 : jmp particle
 .@  dec DIRTY + base, x
     txa : tay                       ; (the buffer's arrays through bhp, blp, bpp: (zp), Y)
     lda OUTH + base, x : cmp (bhp), y : bne changed
-    cmp #&ff : bne same_c60f
-.jn_c60f
-    jmp next
-.changed
-    lda (bhp), y : cmp #&ff : bne emit_c60f : bra drawnew
-.same_c60f
+    cmp #&ff : beq jn_c60f
     lda OUTL + base, x : cmp (blp), y : bne old_c60f
     lda OUTP + base, x : cmp (bpp), y : beq jn_c60f
 .old_c60f                           ; the buffer has OUTH (not &ff): erase it
@@ -1006,10 +1013,10 @@ ENDIF
     bra rsodd
 .rsclamp
 {
-    txa : lsr a : lda #255 : bcc rcpair       ; X even: two at a time
-    sta RS, x : inx : beq rcdone              ; X odd: one first
-.rcpair sta RS, x : sta RS + 1, x : inx : inx : bne rcpair
-.rcdone rts
+    lda #255                                  ; (RS is non-decreasing and capped at 255, the identity
+.rcl_r3 cmp RS, x : beq rcdone_r3              ; at restart: from the first 255 already there, all are)
+    sta RS, x : inx : bne rcl_r3
+.rcdone_r3 rts
 }
 
 \ CR[i] (i = the distance in half pixels) = 128 + max(0, 64 maxpush (1 - (i/2) / R)), from
@@ -1033,9 +1040,11 @@ ENDIF
 .zero
     inx : beq crend
     sty tmp2 : ldy collr
-    txa : lsr a : lda #128 : bcc crpair        ; X even: two at a time
-    sta CR, x : inx : beq crfin                ; X odd: one first
-.crpair sta CR, x : sta CR + 1, x : inx : inx : bne crpair
+    txa : lsr a : lda #128 : bcc crpair        ; X even: two at a time (CR falls to 128 and stays
+    cmp CR, x : beq crfin                      ; there, zeros before the first build: from the first
+    sta CR, x : inx : beq crfin                ; 128 already there, all are) X odd: one first
+.crpair cmp CR, x : beq crfin
+    sta CR, x : sta CR + 1, x : inx : inx : bne crpair
 .crfin
     rts
 }
