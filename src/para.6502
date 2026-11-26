@@ -605,14 +605,14 @@ MACRO SPAWNAT base
 .@  cmp #4 : bne @+ : jmp c4
 .@
     \ 6 (the wind tunnel): x = -160 - 32 rnd, y = -128 + 256 rnd (px); v = (0, -0.25 + 0.5 rnd)
-    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : sta tmp   ; 32 rnd px
-    sec : lda #LO((-160 * 64) AND &FFFF) : sbc tmp : sta OXL + base, x : lda #HI((-160 * 64) AND &FFFF) : sbc tmp2 : sta OXH + base, x
+    jsr rnd : tay                  ; 32 rnd px = rnd x 8: SHR5 (hi), SHL3 (lo)
+    sec : lda #LO((-160 * 64) AND &FFFF) : sbc SHL3, y : sta OXL + base, x : lda #HI((-160 * 64) AND &FFFF) : sbc SHR5, y : sta OXH + base, x
     jsr rnd : sta tmp2 : stz tmp                           ; 256 rnd px = rnd x 64 = (rnd << 8) >> 2
     lsr tmp2 : ror tmp : lsr tmp2 : ror tmp
     clc : lda tmp : adc #LO((-128 * 64) AND &FFFF) : sta OYL + base, x : lda tmp2 : adc #HI((-128 * 64) AND &FFFF) : sta OYH + base, x
     stz VXL + base, x : stz VXH + base, x
-    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2   ; 0.5 rnd x 4096 = rnd x 8
-    sec : sbc #LO(1024) : sta VYL + base, x : lda tmp2 : sbc #HI(1024) : sta VYH + base, x
+    jsr rnd : tay                  ; 0.5 rnd x 4096 = rnd x 8: SHR5 (hi), SHL3 (lo)
+    lda SHL3, y : sta VYL + base, x : lda SHR5, y : sec : sbc #HI(1024) : sta VYH + base, x   ; (LO(1024) = 0)
     jmp done
 .c4
     \ 4 (the greets): x = 120 sin(phase), y = -128 - 16 rnd; v = (-0.25 + 0.5 rnd, 0.5 rnd)
@@ -858,7 +858,7 @@ ENDIF
     jsr tbyte : sta rot : jsr tbyte : sta expn
     lda rot : clc : adc #16 : and #31 : tax
     lda ROTL, x : sta dA : lda ROTM, x : sta dA + 1 : lda ROTH, x : sta dA + 2
-.@  lda flags : and #F_STATE : beq @+
+.@  bit flags : bvc @+             ; (F_STATE = 64: bit 6, V)
     jsr tbyte : sta mode : jsr tbyte : sta pal
     stz rofs : cmp #PAL_FIRE : bne notfire : lda #64 : sta rofs   ; (fire: resting particles dark)
 .notfire
@@ -878,7 +878,7 @@ ENDIF
 .cap
     lda #MAXN - 240
 .set1
-    sta lim1 : bra @+
+    sta lim1 : bra @+ : EQUB 0, 0   ; (never executed: keeps the code after where it was)
 .small
     sta lim0 : stz lim1
 .@  lda flags : and #F_SHAPE : beq @+

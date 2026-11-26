@@ -513,12 +513,14 @@ GMARGIN = 6                             ; (1.5 ms: two runs' work is under 0.7 m
     beq @+ : sta gb, x                  ; (to a page: EOR now; to none: EOR until the old one is out)
 .@  stz gspl, x : stz gsph, x
 .run
-    lda gq0, x : ora gq1, x : beq settled
+    ldy gq0, x : bne busy_c1f : ldy gq1, x : beq settled   ; (A = gcur = gt, x on both ways into .run)
+.busy_c1f
     lda #GRUNS : sta gcnt
     jsr gwork
-    lda gq0, x : ora gq1, x : bne next
+    lda gcnt : beq next                 ; (gwork stops with runs left only when the queue is empty)
+    lda gt, x
 .settled
-    lda gt, x : sta gb, x               ; (none left to XOR: the buffer holds its page, or none)
+    sta gb, x                           ; (none left to XOR: the buffer holds its page, or none)
 .next
 IF BENCH = 0                            ; (the bench build has no idle work)
     \ the next frame's buffer: idle work on, if it has a page to XOR
@@ -593,11 +595,12 @@ TNY = 110
     ldy tcur : beq none
     sec : lda #128 : sbc tncur : sec : sbc TEXT_TOP, y : bpl @+
 .none
-    lda #0
+    stz tvis : bra tvset                ; (none showing: 0 rows)
 .@  cmp TEXT_H, y : bcc @+ : lda TEXT_H, y
 .@  sta tvis
+.tvset
     lda #TNY : sta tny
-    lda tcur : cmp tb, x : beq same
+    tya : cmp tb, x : beq same          ; (Y = tcur on every path here)
     lda tb, x : beq @+                  ; another text: the old one's rows off
     sta tid : stz tr0 : lda tnb, x : sta tnr : stz tmode
     jsr text_block : ldx buf
