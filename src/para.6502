@@ -954,30 +954,23 @@ ENDIF
     inc tp + 1
     rts
 
-\ a signed byte delta in 1/16 px -> s10.6: A (lo), X (hi) = A * 4 sign-extended
-.delta4
-{
-    ldx #0 : cmp #&80 : bcc d4x_pos : ldx #&fe   ; X = A >> 6 signed: 0 or -2 from bit 7 ...
-.d4x_pos
-    asl a : asl a : bcc d4x_done : inx          ; ... + bit 6 (C after the second shift); A = A * 4
-.d4x_done
-    rts
-}
-
 \ the scale, Push's two ticks of x (1 + 2^-k): s += or -= s >> (k - 1)
 .scale_step
 {
     lda expn : bpl @+ : eor #&ff : inc a
 .@  cmp #10 : bcs ss_byte_s1        ; k >= 10 (Push's 12 and 13): a byte move, then k - 9 shifts
-    sbc #0 : tay                    ; (C = 0) k - 1 shifts
-    lda sc0 : sta tmp : lda sc1 : sta tmp2 : lda sc2   ; (the top byte shifts in A)
-    bra sh
+    dec a : tay                     ; k - 1 shifts
+    lda sc2 : sta tmp3 : lda sc0 : sta tmp : lda sc1   ; (the middle byte shifts in A)
+.sh lsr tmp3 : ror a : ror tmp
+    dey : bne sh
+    bra sst_a94
 .ss_byte_s1
     sbc #9 : tay                    ; (C = 1) k - 9 (>= 1) shifts of s >> 8
-    lda sc1 : sta tmp : lda sc2 : sta tmp2 : lda #0    ; (s >> 8: the top byte 0)
-.sh lsr a : ror tmp2 : ror tmp
-    dey : bne sh
-    sta tmp3
+    stz tmp3 : lda sc1 : sta tmp : lda sc2   ; (s >> 8: the top byte 0, the middle in A)
+.ssb_a94 lsr a : ror tmp
+    dey : bne ssb_a94
+.sst_a94
+    sta tmp2
     lda expn : bmi down
     clc : lda sc0 : adc tmp : sta sc0 : lda sc1 : adc tmp2 : sta sc1 : lda sc2 : adc tmp3 : sta sc2
     rts
@@ -1079,27 +1072,27 @@ ENDIF
 .restart_all
     pla : pla                       ; (out of track_frame)
     jmp restart
+.push_rts_c3                        ; (push's exits: an rts in push's page, before it)
+    rts
 
 \ the push: e = collider - p (16-bit), |e| -> px (< 64); d -= sign(e) |e|px c8 (s10.6)
 .push
 {
     ldy exl : lda exh : sta sx : bpl pxj_g2          ; Y = lo, A = hi of |e|
     sec : lda #0 : sbc exl : tay : lda #0 : sbc exh   ; (|e| in A.Y: exl, exh not read again)
-.pxj_g2 asl a : asl a : ora SHR6, y : cmp #64 : bcc @+ : rts   ; (hi << 2: SHL2's value)
-.@  sta ax
+.pxj_g2 asl a : asl a : ora SHR6, y : cmp #64 : bcs push_rts_c3   ; (hi << 2: SHL2's value)
+    sta ax
     ldy eyl : lda eyh : sta sy : bpl pyj_g2
     sec : lda #0 : sbc eyl : tay : lda #0 : sbc eyh   ; (|e| in A.Y: eyl, eyh not read again)
-.pyj_g2 asl a : asl a : ora SHR6, y : cmp #64 : bcc @+
-.pyfar
-    rts                             ; (also c8 = 0's exit: beq out would cross a page)
-.@  sta ay
+.pyj_g2 asl a : asl a : ora SHR6, y : cmp #64 : bcs push_rts_c3
+    sta ay
     \ c8 = CR[DIST[ay][ax]]
     tay
     lda PUSHPG, y : sta pdist + 2   ; (self-modified: DIST's page; PUSH is page-aligned)
     lda PUSHLO, y : ora ax : tay
 .pdist
     lda PUSH, y : tay : lda CR, y : sta bc   ; c8 + 128
-    cmp #128 : beq pyfar
+    cmp #128 : beq push_rts_c3       ; (c8 = 0: beq out would cross a page)
     \ x: off = ax * c8
     tay
     lda ax : SETA

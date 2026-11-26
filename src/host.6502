@@ -123,8 +123,8 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     \ ---- the stream: draw, or erase (pattern bit 7) with the particle's own pixel mask ----
 .particle
     RD
+    bmi wrap                        ; the address, hi (bit 7: line 2 is the next character row; no command has it)
     cmp #&30 : bcc pcmd_acd         ; below &30: a command (no screen address is)
-    bmi wrap                        ; the address, hi (bit 7: line 2 is the next character row)
     sta a1 + 1
     RD : sta a1                     ; then lo (the co-processor makes it: lever H undone)
 .prd_acd
@@ -760,10 +760,10 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     inc a : sta brows
     lda yl : sta by : sbc cyl : sta bdy   ; dy of the first row (-r .. r) (C = 1: bcs rowsok)
     lda cr : lsr a : lsr a : lsr a : clc : adc #HI(CIRC) : sta circp + 2
-    lda cr : asl a : asl a : asl a : asl a : asl a : sta x0l      ; (r * 32) mod 256
+    lda cr : asl a : asl a : asl a : asl a : asl a : sta circp + 1  ; CIRC + r * 32: lo ((r * 32) mod 256; CIRC is page-aligned)
 .row
     lda bdy : bpl @+ : eor #&ff : inc a
-.@  ora x0l : tay
+.@  tay                             ; |dy| (<= r <= 31: CIRC + r * 32 + |dy| stays in its page)
     \ the left edge: v0 = p + 32 - hw
 .dsv0 lda #32 : sec
 .circp sbc CIRC, y
