@@ -234,7 +234,12 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     jsr greets_step
     jsr text_update
     ldx buf : lda ballr0, x : beq flip
-    jsr ball_load : lda #&ff : jsr ball_put
+    sta cr : lda ballxl0, x : sta cxl : lda ballxh0, x : sta cxh    ; ball_load and ball_put inline (A = ballr0, x; X = buf)
+    lda ballyl0, x : sta cyl : lda ballyh0, x : sta cyh
+    ldy gb, x : beq ef_solid_aae1
+    stz BVAL, x : jsr ball_eor : bra flip   ; by EOR (as ball_put's bp_eor)
+.ef_solid_aae1
+    lda #&ff : sta bmode : jsr disc     ; solid (Y = 0, A = bmode = &FF, X = buf: disc's entry)
 .flip
     \ 25 Hz: show it at the second field after the last flip (or the next, if late). While a whole
     \ field is left before it, the greets' idle work (decision 20) may have a slice of the wait
@@ -636,12 +641,12 @@ TNY = 110
 .tbk_h
     \ the source: TEXT_OFS[tid] + tr0 * W
     tya : asl a : tax
-    lda TEXT_OFS + 1, x : sta a2 + 1 : lda TEXT_OFS, x
+    lda TEXT_OFS + 1, x : sta tbk_l + 2 : lda TEXT_OFS, x
     ldx tr0 : beq srcok
-.m  clc : adc tw : bcc @+ : inc a2 + 1
+.m  clc : adc tw : bcc @+ : inc tbk_l + 2
 .@  dex : bne m
 .srcok
-    sta a2
+    sta tbk_l + 1                       ; the source: tbk_l's operand
     \ the first row's y: 128 + TOP (signed) + tny + tr0 (16-bit: X = 0, the high byte)
     lda TEXT_TOP, y : eor #&80
     clc : adc tny : bcc tbk_y1 : inx
@@ -652,13 +657,13 @@ TNY = 110
     \ the rows: tnr of them, at most to the text's height
     sec : lda TEXT_H, y : sbc tr0 : cmp tnr : bcs @+ : sta tnr
 .@  lda tnr : beq done
-    \ drawn (lda (a2), y ... sta) or cleared (lda #, ... stz): the opcodes
+    \ drawn (lda abs, y ... sta) or cleared (lda abs, ... stz): the opcodes
     lda tmode : bne tbk_hd
-    lda #&a9 : ldx #&9e : bra tbk_hs
+    lda #&ad : ldx #&9e : bra tbk_hs
 .tbk_w
     dec tbk_o + 2 : dec tbk_s + 2 : sec : bra tbk_y
 .tbk_hd
-    lda #&b1 : ldx #&9d
+    lda #&b9 : ldx #&9d
 .tbk_hs
     sta tbk_l : stx tbk_s
 .row
@@ -672,7 +677,7 @@ TNY = 110
 .tbk_n
     ldy #0 : sec
 .tbk_l
-    lda (a2), y
+    lda &ff00, y
 .tbk_o
     ora &ff00, x
 .tbk_s
@@ -680,13 +685,8 @@ TNY = 110
     txa : sbc #8 : tax : bcc tbk_w
 .tbk_y
     dey : bpl tbk_l
-    bra next
-.clear
-    lda #0 : sta (a1)
-    clc : lda a1 : adc #8 : sta a1 : bcc @+ : inc a1 + 1
-.@  dex : bne clear
-.next
-    clc : lda a2 : adc tw : sta a2 : bcc @+ : inc a2 + 1
+.next                                   ; (C = 1: + W - 1 + 1)
+    lda tbk_l + 1 : adc tbk_n + 1 : sta tbk_l + 1 : bcc @+ : inc tbk_l + 2
 .@  inc ty : bne @+ : inc ty + 1
 .@  dec tnr : bne row
 .done

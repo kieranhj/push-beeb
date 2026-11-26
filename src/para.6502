@@ -124,8 +124,8 @@ ENDMACRO
 \ d -= (d >> 5) + (d >> 7) and p with it (x 0.9609 = Push's 0.99 over 4 ticks: tools/model.py),
 \ 16-bit signed: (d >> 5) = SHL3[hi] | SHR5[lo], hi ASR5[hi]; (d >> 7) = SHL1[hi] | SHR7[lo], hi ASR7[hi]
 MACRO DECAY lo, hi, plo_, phi_
-    ldy hi : lda SHL3, y : ldy lo : ora SHR5, y : sta plo
-    lda SHR7, y : ldy hi : ora SHL1, y : clc : adc plo : sta plo   ; (Y = lo from the line above; leaves Y = hi)
+    ldy lo : lda SHR5, y : ldy hi : ora SHL3, y : sta plo   ; (leaves Y = hi)
+    lda lo : asl a : tya : rol a : clc : adc plo : sta plo   ; (d >> 7) lo = hi << 1 | lo >> 7 by shifts (Y = hi)
     lda ASR5, y : adc ASR7, y : sta phi   ; (Y = hi)
     sec : lda lo : sbc plo : sta lo : lda hi : sbc phi : sta hi
     sec : lda plo_ : sbc plo : sta plo_ : lda phi_ : sbc phi : sta phi_
@@ -810,11 +810,13 @@ ENDIF
 {
     \ the end: the track's last frame read (the last chunk is not full - past it is the previous
     \ chunk's bytes, which played back a credits frame and old particles before the loop: KC)
-    lda tframe : cmp #LO(TRACK_FRAMES) : bne notend
-    lda tframe + 1 : cmp #HI(TRACK_FRAMES) : bne notend
+    ASSERT TRACK_CHUNK = 256            ; (fleft = -tframe mod 256: tframe's low byte stands in for it)
+    ASSERT LO(TRACK_FRAMES) > 0
+    lda tframe : beq nextchunk_r3b0     ; (low byte 0: this chunk read; never the end, LO(TRACK_FRAMES) > 0)
+    cmp #LO(TRACK_FRAMES) : bne parse
+    lda tframe + 1 : cmp #HI(TRACK_FRAMES) : bne parse
     jmp theend
-.notend
-    lda fleft : bne parse
+.nextchunk_r3b0
     lda chunkno : cmp #TRACK_NCHUNKS : bcc unpack
     jmp theend                      ; the end: both buffers cleared, then from the top
 .unpack
@@ -823,11 +825,9 @@ ENDIF
     lda #LO(TRKBUF) : sta zxdst : sta tp : lda #HI(TRKBUF) : sta zxdst + 1 : sta tp + 1
     jsr zx_unpack
     inc chunkno
-    lda #TRACK_CHUNK AND 255 : sta fleft    ; (256: 0, counted down through the wrap)
 .parse
     inc tframe : bne @+ : inc tframe + 1
-.@  dec fleft
-    lda (tp) : inc tp : bne tbf_g01b : inc tp + 1      ; (tbyte, inline)
+.@  lda (tp) : inc tp : bne tbf_g01b : inc tp + 1      ; (tbyte, inline)
 .tbf_g01b sta flags : and #F_BALL : beq @+
     lda (tp) : inc tp : bne tb1_g01b : inc tp + 1      ; (tbyte, inline)
 .tb1_g01b asl a : ldx #0 : bcc ds1_g01b : ldx #&fe   ; (delta4, inline: X = A * 4 >> 8, signed)
