@@ -125,8 +125,8 @@ ENDMACRO
 \ 16-bit signed: (d >> 5) = SHL3[hi] | SHR5[lo], hi ASR5[hi]; (d >> 7) = SHL1[hi] | SHR7[lo], hi ASR7[hi]
 MACRO DECAY lo, hi, plo_, phi_
     ldy hi : lda SHL3, y : ldy lo : ora SHR5, y : sta plo
-    ldy hi : lda SHL1, y : ldy lo : ora SHR7, y : clc : adc plo : sta plo
-    ldy hi : lda ASR5, y : adc ASR7, y : sta phi
+    lda SHR7, y : ldy hi : ora SHL1, y : clc : adc plo : sta plo   ; (Y = lo from the line above; leaves Y = hi)
+    lda ASR5, y : adc ASR7, y : sta phi   ; (Y = hi)
     sec : lda lo : sbc plo : sta lo : lda hi : sbc phi : sta hi
     sec : lda plo_ : sbc plo : sta plo_ : lda phi_ : sbc phi : sta phi_
 ENDMACRO
@@ -693,25 +693,27 @@ IF BENCH
     ldx #4
 .@  stx debt
 ENDIF
-    sec : lda debt : sbc #2 : sta debt  ; this frame's two fields (signed: ahead goes negative)
     lda #1 : sta adv
-.skip
-    lda debt : bmi caught : cmp #2 : bcc caught
+    sec : lda debt : sbc #2 : sta debt  ; this frame's two fields (signed: ahead goes negative)
+.skipt6d                            ; (N from debt: the sbc's, or the lda before the bra)
+    bmi caught : cmp #2 : bcc caught
     cmp #40 : bcc @+ : lda #40      ; (a cap: never a long burst of skips)
 .@  sec : sbc #2 : sta debt
     lda #1 : sta skipping
     jsr track_frame
     stz skipping
     inc adv
-    bra skip
+    lda debt : bra skipt6d
 .caught
     jsr track_frame                 ; the globals, the host's commands, a shape event
-    \ the collider's box: hi bytes of collider -/+ R (R * 64 = collr * 16)
-    lda collr : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : sta tmp
-    sec : lda bxl : sbc tmp : lda bxh : sbc tmp2 : sta bx0
-    clc : lda bxl : adc tmp : lda bxh : adc tmp2 : sec : sbc bx0 : inc a : sta bxw
-    sec : lda byl : sbc tmp : lda byh : sbc tmp2 : sta by0
-    clc : lda byl : adc tmp : lda byh : adc tmp2 : sec : sbc by0 : inc a : sta byw
+    \ the collider's box: hi bytes of collider -/+ R (R * 64 = collr * 16); hi(B+R) - hi(B-R) + 1
+    \ = hi(2R) + carry(lo(B-R) + lo(2R)) + 1: Y = hi(2R), tmp3 = lo(2R)
+    lda collr : lsr a : lsr a : lsr a : tay : lsr a : sta tmp2
+    lda collr : asl a : asl a : asl a : asl a : sta tmp : asl a : sta tmp3
+    sec : lda bxl : sbc tmp : tax : lda bxh : sbc tmp2 : sta bx0
+    txa : clc : adc tmp3 : tya : adc #1 : sta bxw
+    sec : lda byl : sbc tmp : tax : lda byh : sbc tmp2 : sta by0
+    txa : clc : adc tmp3 : tya : adc #1 : sta byw
     \ the engine: the track's (grid or free particles); a change first clears the old one's
     \ particles from both buffers (two frames of PASS with alloff), then starts the new
     stz want
@@ -895,16 +897,12 @@ ENDIF
     \ x = ballx / 64 + 160, y = 128 - bally / 64 (16-bit), r = (ballr + 4) / 8
     lda ballx : sta tmp : lda ballx + 1
     asl tmp : rol a : asl tmp : rol a : sta tmp     ; (ballx << 2) >> 8: px, low byte
-    lda ballx + 1 : cmp #&80 : ror a : cmp #&80 : ror a : cmp #&80 : ror a
-    cmp #&80 : ror a : cmp #&80 : ror a : cmp #&80 : ror a   ; ballx hi >> 6 (signed): the px hi byte
-    sta tmp2
-    clc : lda tmp : adc #160 : jsr send : lda tmp2 : adc #0 : jsr send
+    lda ballx + 1 : asl a : rol a : rol a : and #3 : eor #2 : tax   ; ballx hi bits 7-6, bit 1 flipped: the px hi byte + 2
+    clc : lda tmp : adc #160 : jsr send : txa : adc #&fe : jsr send ; (X - 2 + C)
     lda bally : sta tmp : lda bally + 1
     asl tmp : rol a : asl tmp : rol a : sta tmp
-    lda bally + 1 : cmp #&80 : ror a : cmp #&80 : ror a : cmp #&80 : ror a
-    cmp #&80 : ror a : cmp #&80 : ror a : cmp #&80 : ror a
-    sta tmp2
-    sec : lda #128 : sbc tmp : jsr send : lda #0 : sbc tmp2 : jsr send
+    lda bally + 1 : asl a : rol a : rol a : and #3 : eor #&fd : tax ; bally hi bits 7-6: NOT (the py hi byte) - 2
+    sec : lda #128 : sbc tmp : jsr send : txa : adc #2 : jsr send   ; 0 - hi - borrow = NOT hi + C
     lda ballr : clc : adc #4 : lsr a : lsr a : lsr a : jsr send
     rts
 }
@@ -929,10 +927,10 @@ ENDIF
 \ a signed byte delta in 1/16 px -> s10.6: A (lo), X (hi) = A * 4 sign-extended
 .delta4
 {
-    ldx #0 : cmp #&80 : bcc @+ : ldx #&ff
-.@  stx tmp3
-    asl a : rol tmp3 : asl a : rol tmp3
-    ldx tmp3
+    ldx #0 : cmp #&80 : bcc d4x_pos : ldx #&fe   ; X = A >> 6 signed: 0 or -2 from bit 7 ...
+.d4x_pos
+    asl a : asl a : bcc d4x_done : inx          ; ... + bit 6 (C after the second shift); A = A * 4
+.d4x_done
     rts
 }
 
