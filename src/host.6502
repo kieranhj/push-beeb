@@ -785,22 +785,21 @@ SECTION Ball, org = &0A00, load = &FFFF0A00, exec = &FFFF0A00, cmos = 1, filenam
     ldy by : ldx bc0
     clc : lda ROWLO, y : adc COLLO, x : sta a1 : lda ROWHI, y : adc COLHI, x : sta a1 + 1
     bit bmode : bpl edges           ; drawn: its span kept for the clear
-    ldy bsi : sta SAH, y : lda a1 : sta SAL, y
-    inc bsi : lda brm : sta SRM, y
-    lda bnb : asl a : asl a : asl a : tax : sta SNB, y : beq dnarrow    ; X = 8 x bnb (kept as the span's)
-    lda blm : sta SLM, y : ora (a1) : sta (a1)       ; drawn: the left edge, at a1, colour 3 ORed in
-    txa : lsr a : eor #&ff : adc #LO(bfillend + 5)   ; the fill's entry: FILLEND - 4 x (bytes) (C = 0)
+    ldx bsi : sta SAH, x : lda a1 : sta SAL, x      ; (the span's index in X: Y is free for the right edge)
+    inc bsi
+    lda bnb : asl a : asl a : asl a : sta SNB, x : beq dnarrow    ; A = 8 x bnb (kept as the span's)
+    tay : lsr a : eor #&ff : adc #LO(bfillend + 5)   ; Y = 8 x bnb; the fill's entry: FILLEND - 4 x (bytes) (C = 0)
     sta dfj + 1                                      ; (its high byte stays HI(bfillend): one page)
+    lda brm : sta SRM, x : ora (a1), y : sta (a1), y ; the right edge, at a1 + 8 x bnb
+    lda blm : sta SLM, x : ora (a1) : sta (a1)       ; drawn: the left edge, at a1, colour 3 ORed in
     lda #&ff
 .dfj jsr bfillend
-    txa : tay
-    lda brm : ora (a1), y : sta (a1), y              ; the right edge, at a1 + 8 x bnb
 .next
     inc by : inc bdy
     dec brows : beq out
 .nj jmp row                         ; (row, or rrow replaying)
-.dnarrow                                             ; one byte: both edges' masks in it
-    lda blm : sta SLM, y : and brm : ora (a1) : sta (a1) : bra next
+.dnarrow                                             ; one byte: both edges' masks in it (X = bsi)
+    lda blm : sta SLM, x : lda brm : sta SRM, x : and blm : ora (a1) : sta (a1) : bra next
 .out
     bit bmode : bpl @+              ; drawn: the spans kept (bsi - 64 x buffer: at most 63)
     ldx buf : lda bsi : and #63 : sta BCNT, x

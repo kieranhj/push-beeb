@@ -448,13 +448,12 @@ MACRO FPASS base, n, lim
     \ and 3 = 0) 4 frames' worth, v += 8F, v -= 2 (v >> 7); SPAWNAT's offset keeps the force's timing
     txa : adc frame : and #3 : bne moved   ; (C clear: cpx lim, bcc)
     clc : lda VXL + base, x : adc fx8 : sta vxl : lda VXH + base, x : adc fx8 + 1 : tay   ; Y = vxh
-    lda ASR6, y : sta tmp2          ; (v >> 7) << 1, hi: ASR7 << 1 | bit 6 = ASR6
+    \ (v >> 7) << 1, hi: ASR7 << 1 | bit 6 = ASR6 (subtracted straight from the table: Y = vxh)
     lda vxl : asl a : tya : rol a : asl a   ; lo: hi << 2 | lo7 << 1
-    eor #&ff : sec : adc vxl : sta VXL + base, x : tya : sbc tmp2 : sta VXH + base, x   ; v - that (vxl + ~t + 1)
+    eor #&ff : sec : adc vxl : sta VXL + base, x : tya : sbc ASR6, y : sta VXH + base, x   ; v - that (vxl + ~t + 1)
     clc : lda VYL + base, x : adc fy8 : sta vyl : lda VYH + base, x : adc fy8 + 1 : tay
-    lda ASR6, y : sta tmp2
     lda vyl : asl a : tya : rol a : asl a
-    eor #&ff : sec : adc vyl : sta VYL + base, x : tya : sbc tmp2 : sta VYH + base, x
+    eor #&ff : sec : adc vyl : sta VYL + base, x : tya : sbc ASR6, y : sta VYH + base, x
 .moved
     \ o += v >> 5 (2 ticks of v / 64: v is 1/4096 px, o 1/64)
     ldy VXL + base, x : lda SHR5, y : ldy VXH + base, x : ora SHL3, y : clc : adc OXL + base, x : sta OXL + base, x : sta pxl
@@ -499,7 +498,7 @@ MACRO FPASS base, n, lim
     lda pxh : clc : adc #HI(CX) : cmp #79 : bcs fbo_e_1bd  ; column 79 or off the left/right
 .fbo_c_1bd
     adc #&30 : sta colb             ; (C clear)
-.bx lda pyh : clc : adc #HI(CY) : cmp #64 : bcs fby_1bd
+.bx lda pyh : adc #HI(CY) : cmp #64 : bcs fby_1bd   ; (C clear: adc #&30 on A <= 79 above)
 .colour
     lda dxh : ora dyh : bne @+
     ldy rofs : lda LEVEL, y : sta lvl : jmp pxl0     ; (at rest)
@@ -508,6 +507,7 @@ MACRO FPASS base, n, lim
 .dead
     stz ALIVE + base, x
     jmp off
+    nop                             ; (never run: the clc's byte, so nothing after .fbo_e_1bd moves)
 .fbo_e_1bd
     bne fbo_xout                    ; (Z: column 79)
     ldy pxl : cpy #&c0 : bcc fbo_c_1bd  ; x = 319: the second pixel off-screen (A = 79, C clear)
@@ -1108,29 +1108,33 @@ ENDIF
     tay
     clc : lda dxl : adc plo : sta dxl : tya : adc dxh : sta dxh
 .ydo
+    \ dy -= or += ay x c8 straight from MULY's four reads (d - (t1 - t3) = d - t1 + t3): no plo, phi
     lda ay : SETA
-    ldy bc : MULY
+    ldy bc
     bit sy : bmi yneg
-    sta phi
-    sec : lda dyl : sbc plo : sta dyl : lda dyh : sbc phi : sta dyh
+    sec : lda dyl : sbc (t1lo), y : sta dyl : lda dyh : sbc (t1hi), y : sta dyh
+    tya : eor #&ff : tay
+    clc : lda dyl : adc (t3lo), y : sta dyl : lda dyh : adc (t3hi), y : sta dyh
 .out
     rts
 .yneg
-    tay
-    clc : lda dyl : adc plo : sta dyl : tya : adc dyh : sta dyh
+    clc : lda dyl : adc (t1lo), y : sta dyl : lda dyh : adc (t1hi), y : sta dyh
+    tya : eor #&ff : tay
+    sec : lda dyl : sbc (t3lo), y : sta dyl : lda dyh : sbc (t3hi), y : sta dyh
     rts
 .xpos_c61                           ; d -= off, then its own copy of the y half (no bra ydo, no page crossing)
     sta phi
     sec : lda dxl : sbc plo : sta dxl : lda dxh : sbc phi : sta dxh
-    lda ay : SETA
-    ldy bc : MULY
+    lda ay : SETA                   ; (Y = ~bc still, from the x MULY: the t3 half first)
     bit sy : bmi yneg_c61
-    sta phi
-    sec : lda dyl : sbc plo : sta dyl : lda dyh : sbc phi : sta dyh
+    clc : lda dyl : adc (t3lo), y : sta dyl : lda dyh : adc (t3hi), y : sta dyh
+    tya : eor #&ff : tay
+    sec : lda dyl : sbc (t1lo), y : sta dyl : lda dyh : sbc (t1hi), y : sta dyh
     rts
 .yneg_c61
-    tay
-    clc : lda dyl : adc plo : sta dyl : tya : adc dyh : sta dyh
+    sec : lda dyl : sbc (t3lo), y : sta dyl : lda dyh : sbc (t3hi), y : sta dyh
+    tya : eor #&ff : tay
+    clc : lda dyl : adc (t1lo), y : sta dyl : lda dyh : adc (t1hi), y : sta dyh
     rts
 }
 
