@@ -195,10 +195,12 @@ SECTION Host, org = &0E00, load = &FFFF0E00, exec = &FFFF0E00, cmos = 1, filenam
     RD : and #&7f : tax
     lda (a1) : eor PA1, x : sta (a1)
     lda (a2) : eor PA2, x : sta (a2)
-    lda PB1, x : beq @+
+    lda PB1, x : bne ewpb_548e      ; (Y still 1: no straddle byte goes straight to the loop)
+    jmp eploop_6664
+.ewpb_548e
     ldy #8 : eor (a1), y : sta (a1), y
     lda PB2, x : eor (a2), y : sta (a2), y
-.@  jmp eparticle
+    jmp eparticle
 
 \ the stream: the screen address hi (&30-&7F; bit 7: line 2 in the next character row), lo,
 \ the pattern (bit 7: erase); below &30

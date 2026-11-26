@@ -135,9 +135,12 @@ MACRO DMUL lo, hi
 {
     lda hi : bpl pos
     lda #1 : sbc lo : tay : lda #0 : sbc hi : sta hi   ; |d| = hi:Y (C clear on entry, see .pos: 1 - lo - 1 = 0 - lo, same A and flags as sec : lda #0; C clear after: hi was negative)
-    lda (fh), y : ldy hi : adc (fl), y : eor #&ff : sta lo : lda (fh), y : adc #0 : eor #&ff : sta hi
-    inc lo : bne done : inc hi      ; -(|d| x DF / 256) = ~r + 1
-    bra done
+    lda (fh), y : ldy hi : adc (fl), y : eor #&ff : inc a : sta lo : beq dmz_1c8   ; lo = -(r lo) (INC A keeps C = the add's carry); 0 only if r lo = 0
+    lda (fh), y : adc #0
+.dmhi_1c8
+    eor #&ff : sta hi : bra done   ; hi = ~(r hi): no carry from lo (r lo != 0)
+.dmz_1c8
+    lda (fh), y : adc #0 : dec a : bra dmhi_1c8   ; r lo = 0: hi = -(r hi) = ~(r hi - 1); C stays clear (adc #0 never carries)
 .pos
     ldy lo : lda (fh), y : ldy hi : adc (fl), y : sta lo : lda (fh), y : adc #0 : sta hi   ; (C clear: dfset's asl/adc and both paths' adc #0 never carry)
 .done
@@ -618,12 +621,12 @@ MACRO SPAWNAT base
     lda #120 : SETA : ldy bc : MULY
     cmp #&80 : ror a : sta OXH + base, x : ror plo : lda plo : sta OXL + base, x
     clc : lda ephase : adc #LO(ESTEP4) : sta ephase : lda ephase + 1 : adc #HI(ESTEP4) : sta ephase + 1
-    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : sta tmp   ; 16 rnd px = rnd x 4
-    sec : lda #LO((-128 * 64) AND &FFFF) : sbc tmp : sta OYL + base, x : lda #HI((-128 * 64) AND &FFFF) : sbc tmp2 : sta OYH + base, x
-    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2
-    sec : sbc #LO(1024) : sta VXL + base, x : lda tmp2 : sbc #HI(1024) : sta VXH + base, x
-    jsr rnd : stz tmp2 : asl a : rol tmp2 : asl a : rol tmp2 : asl a : rol tmp2
-    sta VYL + base, x : lda tmp2 : sta VYH + base, x
+    jsr rnd : tay                  ; 16 rnd px = rnd x 4: SHR6 (hi), SHL2 (lo)
+    sec : lda #LO((-128 * 64) AND &FFFF) : sbc SHL2, y : sta OYL + base, x : lda #HI((-128 * 64) AND &FFFF) : sbc SHR6, y : sta OYH + base, x
+    jsr rnd : tay                  ; 0.5 rnd x 4096 = rnd x 8: SHR5 (hi), SHL3 (lo)
+    lda SHL3, y : sta VXL + base, x : lda SHR5, y : sec : sbc #HI(1024) : sta VXH + base, x   ; (LO(1024) = 0)
+    jsr rnd : tay
+    lda SHL3, y : sta VYL + base, x : lda SHR5, y : sta VYH + base, x
     jmp done
 .c3
     \ 3 (on the ball): o = the ball; v = 0.3 (sin, cos)(phase), phase += 65536 / (2 pi 5)
@@ -744,13 +747,14 @@ ENDIF
     txa : clc : adc tmp3 : tya : adc #1 : sta byw
     \ the engine: the track's (grid or free particles); a change first clears the old one's
     \ particles from both buffers (two frames of PASS with alloff), then starts the new
-    stz want
-    lda mode : and #MODE_GRID : beq @+ : lda #1 : sta want
-.@  lda mode : and #MODE_FREE : beq @+ : lda #2 : sta want
-.@  lda mode : lsr a : lsr a : lsr a : and #3 : sta gwant
-    lda #CMD_GREETS : jsr send : lda gwant : jsr send   ; (this frame's: the host takes it up at this frame's end)
-    lda want : cmp live : bne switch
-    lda gwant : sta glive : bra same    ; the greets alone: the host XORs them in under the particles (decision 20)
+    lda mode : lsr a : lsr a : lsr a : and #3 : sta gwant : tax   ; (X = gwant through the sends: send keeps X)
+    lda #CMD_GREETS : jsr send : txa : jsr send   ; (this frame's: the host takes it up at this frame's end)
+    \ want: 1 grid (mode bit 0), 2 free (bit 1, which wins): mode AND 3 with 3 -> 2
+    lda mode : and #MODE_GRID + MODE_FREE : cmp #MODE_GRID + MODE_FREE : bne wantset_fc4 : dec a
+.wantset_fc4
+    sta want : cmp live : bne switch
+    stx glive : bra same            ; the greets alone: the host XORs them in under the particles (decision 20)
+    EQUB 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0   ; (not run: keeps everything after at its address)
 .switch
     lda live : beq estart
     lda clearing : bne clear
