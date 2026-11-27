@@ -10,7 +10,7 @@ by its field number since launch (f000123.png), and frames.txt lists them with e
 The emulator runs in lockstep, so a capture is reproducible. Captures stay in work/ (gitignored:
 Push's output is not committed - CLAUDE.md).
 
-Needs the headless Arculator (D:\\archie\\third-party\\arculator-sarah: arculator-headless.exe, its
+Needs the headless Arculator (D:\\archie\\mine\\arculator: arculator-headless.exe, its
 roms/riscos311, C:\\msys64\\ucrt64\\bin for its DLLs).
 """
 import os
@@ -18,7 +18,7 @@ import shutil
 import sys
 import time
 
-ARC = r'D:\archie\third-party\arculator-sarah'
+ARC = r'D:\archie\mine\arculator'
 PUSH = r'D:\bitshifters\push\!Push'
 sys.path.insert(0, os.path.join(ARC, 'mcp'))
 from arculator_mcp import client, png, keys   # noqa: E402

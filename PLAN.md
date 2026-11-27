@@ -133,7 +133,7 @@ for the music, the greets (1 bpp, 10 KB each), text. Co-processor (64 KB): code 
    Measure in jsbeeb (Master + Tube65C102 at 4 MHz, `tubeCpuMultiplier` 1): cycles a particle
    each side, the Tube's cost, the frame rate. Settles the particle count. Then KC's Turbo.
 2. **Reference - done (2026-11-24).**
-   - `tools/arc_capture.py`: Push in headless Arculator (D:\archie\third-party\arculator-sarah),
+   - `tools/arc_capture.py`: Push in headless Arculator (D:\archie\mine\arculator),
      every second field -> work/ref. **A5000 (ARM3)**: Push holds 50 Hz there; on the A3000 it
      drops frames (856-1003 per 1000 fields) and, its motion ticking per frame while its script
      waits in fields, runs 5-15% slow - the A5000 run is the designed choreography. Demo from field

@@ -34,7 +34,7 @@ python tools/rec.py                                # ... as segments
 python tools/model.py --variant=fixed              # the 6502 design scored against it
 python tools/arc_capture.py --every=2              # Push's frames -> work/ref; mock_mode1.py
 ```
-Arculator: the headless build in D:\archie\third-party\arculator-sarah (its mcp/ client), DLLs
+Arculator: the headless build in D:\archie\mine\arculator (its mcp/ client), DLLs
 from C:\msys64\ucrt64\bin.
 jsbeeb via `JSBEEB_SRC=D:/beeb/third-party/jsbeeb-latest/src`; a Master fits the 65C102 at 4 MHz.
 
